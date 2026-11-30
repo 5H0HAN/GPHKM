@@ -67,6 +67,8 @@ test("checkout checks displayed disclosure versions and saves them alongside imm
   assert.ok(validateCheckoutInput({ items: [item()], acceptContentPolicy: true, idempotencyKey: "order-key-00000001" })
     .some((error) => error.code === "INVALID_DISCLOSURE_VERSIONS"));
   const service = readFileSync(new URL("../src/server/orders/checkout.ts", import.meta.url), "utf8");
+  assert.match(service, /const legacyDigest = requestDigest\(submitted\)/);
+  assert.match(service, /existing\.requestHash !== digest && existing\.requestHash !== legacyDigest/);
   const snapshot = service.split("function listingSnapshot")[1].split("export async function createWalletFundedOrder")[0];
   assert.doesNotMatch(snapshot, /placementDisclosureVersion|writingRefundDisclosureVersion/);
   assert.match(service, /requestDigest[\s\S]*placementDisclosureVersion: input.disclosureVersions.placementDisclosureVersion/);

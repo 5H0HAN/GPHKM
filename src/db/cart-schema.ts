@@ -28,7 +28,7 @@ export const customerCartItem = pgTable("customer_cart_item", {
     and length(coalesce(${table.draft}->>'targetUrl', '')) <= 2048
     and length(coalesce(${table.draft}->>'anchorText', '')) <= 200
     and length(coalesce(${table.draft}->>'instructions', '')) <= 4000
-    and length(coalesce(${table.draft}->>'articleText', '')) <= 20000
+    and length(coalesce(${table.draft}->>'articleText', '')) <= 100000
     and length(coalesce(${table.draft}->>'writingBrief', '')) <= 4000
     and coalesce(${table.draft}->>'targetUrl', '') !~ '[[:cntrl:][:space:]]'
     and coalesce(${table.draft}->>'anchorText', '') !~ '[[:cntrl:]]'

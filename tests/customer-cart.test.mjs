@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { validateCustomerCartDraft } from "../src/modules/orders/cart.ts";
+import { normalizeRichArticle } from "../src/modules/orders/rich-article.ts";
 
 test("cart accepts unfinished placement details without treating them as checkout consent", () => {
   const result = validateCustomerCartDraft({
     targetUrl: "https://example.org/page",
     anchorText: "",
     instructions: "",
-    articleText: "Draft article",
+    articleText: normalizeRichArticle("Draft article"),
     writingBrief: "",
     useWriting: false,
   });
@@ -16,18 +17,18 @@ test("cart accepts unfinished placement details without treating them as checkou
     targetUrl: "https://example.org/page",
     anchorText: "",
     instructions: "",
-    articleText: "Draft article",
+    articleText: normalizeRichArticle("Draft article"),
     writingBrief: "",
     useWriting: false,
   });
-  assert.equal(validateCustomerCartDraft({ articleText: "First line\nSecond line" }).articleText, "First line\nSecond line");
+  assert.equal(validateCustomerCartDraft({ articleText: "First line\nSecond line" }).articleText, normalizeRichArticle("First line\nSecond line"));
   assert.equal(validateCustomerCartDraft({ targetUrl: " https://example.org/page " }).targetUrl, "https://example.org/page");
   assert.throws(() => validateCustomerCartDraft({ targetUrl: "https://example.org/a b" }), /cart details/);
 });
 
 test("cart draft validation rejects unsafe or oversized customer text", () => {
-  assert.throws(() => validateCustomerCartDraft({ articleText: "bad\u0000text" }), /cart details/);
-  assert.throws(() => validateCustomerCartDraft({ articleText: "a".repeat(20_001) }), /cart details/);
+  assert.throws(() => validateCustomerCartDraft({ articleText: "bad\u0000text" }), /cart details|unsupported characters/);
+  assert.throws(() => validateCustomerCartDraft({ articleText: "a".repeat(20_001) }), /too long/);
   assert.throws(() => validateCustomerCartDraft({ targetUrl: "javascript:alert(1)" }), /cart details/);
   assert.throws(() => validateCustomerCartDraft({ targetUrl: "https://user:pass@example.org" }), /cart details/);
   assert.throws(() => validateCustomerCartDraft({ unexpected: "value" }), /cart details/);

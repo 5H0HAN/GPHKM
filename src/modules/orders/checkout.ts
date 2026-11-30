@@ -1,4 +1,5 @@
 import { CUSTOMER_CONTENT_POLICY_VERSION } from "./content-policy.ts";
+import { normalizeRichArticle, RICH_ARTICLE_STORAGE_LIMIT } from "./rich-article.ts";
 
 export const MAX_ORDER_ITEMS = 25;
 export const CUSTOMER_ORDERS_PAGE_SIZE = 50;
@@ -105,9 +106,15 @@ export function validateCheckoutInput(input: unknown): CheckoutValidationError[]
     if (writing) {
       if (!safeText(item.writingBrief, 4000, true)) errors.push({ field: `${field}.writingBrief`, code: "INVALID_WRITING_BRIEF" });
       if (item.articleText !== undefined) errors.push({ field: `${field}.articleText`, code: "ARTICLE_AND_WRITING_BRIEF_EXCLUSIVE" });
-    } else if (!safeText(item.articleText, 20000, true)) {
-      errors.push({ field: `${field}.articleText`, code: "INVALID_ARTICLE" });
-    } else if (item.writingBrief !== undefined) errors.push({ field: `${field}.writingBrief`, code: "WRITING_REQUIRES_ADDON" });
+    } else {
+      if (item.writingBrief !== undefined) errors.push({ field: `${field}.writingBrief`, code: "WRITING_REQUIRES_ADDON" });
+      try {
+        if (typeof item.articleText !== "string" || item.articleText.length > RICH_ARTICLE_STORAGE_LIMIT) throw new Error();
+        normalizeRichArticle(item.articleText, false);
+      } catch {
+        errors.push({ field: `${field}.articleText`, code: "INVALID_ARTICLE" });
+      }
+    }
     if (item.useWriting !== undefined && typeof item.useWriting !== "boolean") errors.push({ field: `${field}.useWriting`, code: "BOOLEAN_REQUIRED" });
     const unknownKeys = Object.keys(item).filter((key) => !["listingId", "expectedRevision", "targetUrl", "anchorText", "instructions", "articleText", "writingBrief", "useWriting", "shareWithPublicationPartner"].includes(key));
     if (unknownKeys.length) errors.push({ field, code: "UNKNOWN_FIELDS" });

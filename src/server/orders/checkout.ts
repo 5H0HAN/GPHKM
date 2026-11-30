@@ -7,6 +7,7 @@ import { customerOrder, customerOrderItem, customerOrderItemMilestone, orderItem
 import { customerCartItem } from "@/db/cart-schema";
 import { CUSTOMER_ORDERS_PAGE_SIZE, checkoutDisclosuresAreCurrent, customerOrderPagination, customerOrderProjection, validateCheckoutInput, type CheckoutInput } from "@/modules/orders/checkout";
 import { mayRequestContentChange } from "@/modules/orders/content-changes";
+import { normalizeRichArticle } from "@/modules/orders/rich-article";
 import { customerHomeTimestampIso } from "@/modules/orders/home-summary";
 import { isMarketplaceTrialActive } from "@/modules/wallet/marketplace-trial";
 import { requireVerifiedCustomer, withOrganizationContext, withProtectedOrganizationContext } from "@/server/identity/customer-context";
@@ -98,7 +99,14 @@ export async function createWalletFundedOrder(headers: Headers, organizationId: 
   const errors = validateCheckoutInput(rawInput);
   if (errors.some((error) => error.code === "INVALID_DISCLOSURE_VERSIONS")) throw new Error("Checkout disclosures changed");
   if (errors.length) throw new Error("Invalid order details");
-  const input = rawInput as CheckoutInput;
+  const submitted = rawInput as CheckoutInput;
+  const legacyDigest = requestDigest(submitted);
+  const input: CheckoutInput = {
+    ...submitted,
+    items: submitted.items.map((item) => item.useWriting === true
+      ? item
+      : { ...item, articleText: normalizeRichArticle(item.articleText, false) }),
+  };
   const cartVersions = parseCartVersions(rawCartVersions, input.items);
   const digest = requestDigest(input);
   const actor = await requireVerifiedCustomer(headers);
@@ -113,7 +121,7 @@ export async function createWalletFundedOrder(headers: Headers, organizationId: 
       eq(customerOrder.idempotencyKey, input.idempotencyKey),
     )).limit(1);
     if (existing) {
-      if (existing.requestHash !== digest) throw new Error("Idempotency key was already used for different order details");
+      if (existing.requestHash !== digest && existing.requestHash !== legacyDigest) throw new Error("Idempotency key was already used for different order details");
       if (existing.checkoutState !== "PAID") throw new Error("Order checkout requires reconciliation");
       return { orderId: existing.id, totalMinor: existing.totalMinor, replayed: true };
     }

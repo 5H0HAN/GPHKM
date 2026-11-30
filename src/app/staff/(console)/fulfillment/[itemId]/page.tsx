@@ -14,6 +14,7 @@ import styles from "../fulfillment.module.css";
 import { logSafeFailure } from "@/server/observability/safe-log";
 import { RedirectingForm } from "../redirecting-form";
 import { FulfillmentWorkflowActions } from "../workflow-actions";
+import { RichArticleView } from "@/components/rich-article-view";
 
 export default async function FulfillmentItemPage({ params, searchParams }: { params: Promise<{ itemId: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const [{ itemId }, query] = await Promise.all([params, searchParams]);
@@ -146,7 +147,7 @@ export default async function FulfillmentItemPage({ params, searchParams }: { pa
           <div><dt>Placement requirements</dt><dd>{String(listing.buyerRequirements ?? "No additional requirements")}</dd></div>
           {result.item.instructions && <div><dt>Publication instructions</dt><dd className={styles.content}>{result.item.instructions}</dd></div>}
         </dl>
-        {result.item.writingSelected ? <><h3>Customer writing brief</h3><pre className={styles.content}>{result.item.writingBrief}</pre></> : <><h3>Customer article</h3><pre className={styles.content}>{result.item.articleText}</pre></>}
+        {result.item.writingSelected ? <><h3>Customer writing brief</h3><pre className={styles.content}>{result.item.writingBrief}</pre></> : <><h3>Customer article</h3><RichArticleView className={styles.content} value={result.item.articleText} /></>}
       </section>
       <aside className={styles.sideColumn}>
         <section className={styles.panel}>
