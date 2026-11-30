@@ -100,6 +100,7 @@ export async function createWalletFundedOrder(headers: Headers, organizationId: 
   if (errors.some((error) => error.code === "INVALID_DISCLOSURE_VERSIONS")) throw new Error("Checkout disclosures changed");
   if (errors.length) throw new Error("Invalid order details");
   const submitted = rawInput as CheckoutInput;
+  const legacyDigest = requestDigest(submitted);
   const input: CheckoutInput = {
     ...submitted,
     items: submitted.items.map((item) => item.useWriting === true
@@ -120,7 +121,7 @@ export async function createWalletFundedOrder(headers: Headers, organizationId: 
       eq(customerOrder.idempotencyKey, input.idempotencyKey),
     )).limit(1);
     if (existing) {
-      if (existing.requestHash !== digest) throw new Error("Idempotency key was already used for different order details");
+      if (existing.requestHash !== digest && existing.requestHash !== legacyDigest) throw new Error("Idempotency key was already used for different order details");
       if (existing.checkoutState !== "PAID") throw new Error("Order checkout requires reconciliation");
       return { orderId: existing.id, totalMinor: existing.totalMinor, replayed: true };
     }

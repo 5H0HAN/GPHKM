@@ -8,7 +8,7 @@ import { CHECKOUT_DISCLOSURES } from "@/modules/orders/checkout";
 import { CUSTOMER_CONTENT_POLICY } from "@/modules/orders/content-policy";
 import { RichArticleEditor } from "@/components/rich-article-editor";
 import { RichArticleView } from "@/components/rich-article-view";
-import { richArticleHasText } from "@/modules/orders/rich-article";
+import { normalizeRichArticle, richArticleHasText } from "@/modules/orders/rich-article";
 
 type ItemDraft = {
   targetUrl: string;
@@ -442,7 +442,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
             targetUrl: sharedDetails.targetUrl,
             anchorText: sharedDetails.anchorText,
             instructions: sharedDetails.instructions,
-            ...(draft.useWriting ? { writingBrief: sharedDetails.writingBrief } : { articleText: sharedDetails.articleText }),
+            ...(draft.useWriting ? { writingBrief: sharedDetails.writingBrief } : { articleText: sharedDetails.articleText || normalizeRichArticle("", true) }),
           },
         };
       }

@@ -61,8 +61,9 @@ function validateNode(value: unknown, state: { count: number; text: number }, de
   if (isHeading && (!node.attrs || typeof node.attrs !== "object" || Array.isArray(node.attrs) || !exactKeys(node.attrs as Record<string, unknown>, ["level"]) || ![2, 3].includes((node.attrs as Record<string, unknown>).level as number))) throw new Error("Invalid heading level");
   if (isOrderedList && (!node.attrs || typeof node.attrs !== "object" || Array.isArray(node.attrs) || !exactKeys(node.attrs as Record<string, unknown>, ["start", "type"]) || !Number.isSafeInteger((node.attrs as Record<string, unknown>).start) || Number((node.attrs as Record<string, unknown>).start) < 1 || Number((node.attrs as Record<string, unknown>).start) > 10_000 || ![null, "1", "a", "A", "i", "I"].includes((node.attrs as Record<string, unknown>).type as string | null))) throw new Error("Invalid ordered list");
   if (isLeaf) return { type };
-  if (!Array.isArray(node.content)) throw new Error("Invalid article document");
-  const content = node.content.map((child) => validateNode(child, state, depth + 1));
+  const rawContent = node.content ?? (type === "paragraph" || type === "heading" ? [] : undefined);
+  if (!Array.isArray(rawContent)) throw new Error("Invalid article document");
+  const content = rawContent.map((child) => validateNode(child, state, depth + 1));
   const childTypes = new Set(content.map((child) => child.type));
   if ((type === "doc" && content.some((child) => !["paragraph", "heading", "bulletList", "orderedList", "blockquote"].includes(child.type))) ||
       ((type === "paragraph" || type === "heading") && content.some((child) => !["text", "hardBreak"].includes(child.type))) ||
@@ -96,10 +97,15 @@ export function validateRichArticleDocument(value: unknown, allowEmpty = false):
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Enter an article");
   const root = value as Record<string, unknown>;
   if (!exactKeys(root, ["type", "content"]) || root.type !== "doc" || !Array.isArray(root.content)) throw new Error("Invalid article document");
+  if (root.content.some((node) => !node || typeof node !== "object" || !["paragraph", "heading", "bulletList", "orderedList", "blockquote"].includes((node as Record<string, unknown>).type as string))) throw new Error("Invalid article structure");
   const state = { count: 0, text: 0 };
   const document = { type: "doc", content: root.content.map((node) => validateNode(node, state, 1)) } as RichArticleDocument;
-  if (!allowEmpty && state.text === 0) throw new Error("Enter an article");
+  if (!allowEmpty && !hasNonWhitespaceText(document.content)) throw new Error("Enter an article");
   return document;
+}
+
+function hasNonWhitespaceText(nodes: RichArticleNode[]): boolean {
+  return nodes.some((node) => node.type === "text" ? Boolean(node.text?.trim()) : hasNonWhitespaceText(node.content ?? []));
 }
 
 export function encodeRichArticle(document: unknown, allowEmpty = false): string {
@@ -118,14 +124,22 @@ function legacyPlainTextDocument(value: string): RichArticleDocument {
 export function decodeRichArticle(value: string | null | undefined, allowEmpty = true): RichArticleDocument {
   if (!value) return { type: "doc", content: [{ type: "paragraph", content: [] }] };
   if (value.length > RICH_ARTICLE_STORAGE_LIMIT) throw new Error("Article is too long");
+  const decodeLegacyText = () => {
+    const document = legacyPlainTextDocument(value);
+    if (!allowEmpty && !hasNonWhitespaceText(document.content)) throw new Error("Enter an article");
+    return document;
+  };
+  let decoded: unknown;
   try {
-    const decoded: unknown = JSON.parse(value);
-    return validateRichArticleDocument(decoded, allowEmpty);
-  } catch (error) {
-    // Older orders contain plain text. Treat it as text; never parse legacy article input as HTML.
-    if (value.trimStart().startsWith("{")) throw error;
-    return legacyPlainTextDocument(value);
+    decoded = JSON.parse(value);
+  } catch {
+    return decodeLegacyText();
   }
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) || (decoded as Record<string, unknown>).type !== "doc") {
+    // Older orders contain plain text, even when it begins with JSON-like punctuation.
+    return decodeLegacyText();
+  }
+  return validateRichArticleDocument(decoded, allowEmpty);
 }
 
 export function normalizeRichArticle(value: unknown, allowEmpty = true): string {
@@ -176,4 +190,27 @@ export function renderRichArticleHtml(value: string): string {
     return `<p>${children}</p>`;
   };
   return document.content.map(renderBlock).join("\n");
+}
+
+export function renderRichArticleText(value: string): string {
+  const document = decodeRichArticle(value);
+  const inline = (nodes: RichArticleNode[]): string => nodes.map((node) => {
+    if (node.type === "hardBreak") return "\n";
+    if (node.type !== "text") return inline(node.content ?? []);
+    const text = node.text ?? "";
+    const link = node.marks?.find((mark) => mark.type === "link");
+    return link ? `${text} (${link.attrs.href})` : text;
+  }).join("");
+  const block = (node: RichArticleNode, depth = 0): string => {
+    if (node.type === "paragraph") return inline(node.content ?? []);
+    if (node.type === "heading") return inline(node.content ?? []);
+    if (node.type === "blockquote") return (node.content ?? []).map((child) => block(child, depth + 1)).join("\n").split("\n").map((line) => `${"> ".repeat(depth + 1)}${line}`).join("\n");
+    if (node.type === "bulletList" || node.type === "orderedList") return (node.content ?? []).map((item, index) => {
+      const marker = node.type === "bulletList" ? "- " : `${Number(node.attrs?.start ?? 1) + index}. `;
+      const parts = (item.content ?? []).map((child) => block(child, depth + 1));
+      return `${"  ".repeat(depth)}${marker}${parts.join(`\n${"  ".repeat(depth + 1)}`)}`;
+    }).join("\n");
+    return (node.content ?? []).map((child) => block(child, depth)).join("\n\n");
+  };
+  return document.content.map((node) => block(node)).join("\n\n");
 }

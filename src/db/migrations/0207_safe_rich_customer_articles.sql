@@ -1,6 +1,19 @@
 ALTER TABLE "customer_order_item" DROP CONSTRAINT "customer_order_item_text_bounds";--> statement-breakpoint
 ALTER TABLE "customer_cart_item" DROP CONSTRAINT "customer_cart_item_draft_valid";--> statement-breakpoint
-ALTER TABLE "order_item_content_version" DROP CONSTRAINT "order_item_content_version_article_text_check";--> statement-breakpoint
+DO $$
+DECLARE article_constraint record;
+BEGIN
+  FOR article_constraint IN
+    SELECT conname
+    FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'public.order_item_content_version'::regclass
+      AND contype = 'c'
+      AND pg_catalog.pg_get_constraintdef(oid) ILIKE '%length(article_text)%20000%'
+  LOOP
+    EXECUTE pg_catalog.format('ALTER TABLE public.order_item_content_version DROP CONSTRAINT %I', article_constraint.conname);
+  END LOOP;
+END;
+$$;--> statement-breakpoint
 ALTER TABLE "customer_order_item" ADD CONSTRAINT "customer_order_item_text_bounds" CHECK (length("customer_order_item"."target_url") between 1 and 2048 and length("customer_order_item"."anchor_text") between 1 and 200 and length("customer_order_item"."instructions") <= 4000 and ("customer_order_item"."article_text" is null or length("customer_order_item"."article_text") between 1 and 100000) and ("customer_order_item"."writing_brief" is null or length("customer_order_item"."writing_brief") between 1 and 4000));--> statement-breakpoint
 ALTER TABLE "customer_cart_item" ADD CONSTRAINT "customer_cart_item_draft_valid" CHECK (
     jsonb_typeof("customer_cart_item"."draft") = 'object'

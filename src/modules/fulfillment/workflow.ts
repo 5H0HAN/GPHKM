@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { renderRichArticleHtml } from "../orders/rich-article.ts";
+import { renderRichArticleHtml, renderRichArticleText } from "../orders/rich-article.ts";
 
 export type StaffRole = "ADMIN" | "FINANCE" | "SUPER_ADMIN";
 
@@ -410,7 +410,7 @@ export function renderSupplierEmail(packet: SupplierPacket, maxEmlBytes: number,
       `Target URL: ${item.targetUrl}`,
       `Anchor text: ${item.anchorText}`,
       "Article:",
-      item.article,
+      renderRichArticleText(item.article),
       ...(item.instructions ? ["Additional instructions:", item.instructions] : []),
       "",
     ]),

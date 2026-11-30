@@ -201,7 +201,7 @@ export async function CustomerOrdersView({ searchParams, view }: {
               </div>}
 
               {canManagePlacement && pendingConsent?.purpose === "RECIPIENT_RECONSENT" && <ContentChangeForm organizationId={organizationId} itemId={item.id}
-                canAct={order.isOrderer} writingSelected={item.writingSelected} targetUrl={pendingConsent.content.targetUrl}
+                canAct={order.isOrderer} writingSelected={item.writingSelected} writingStopped={item.writingWorkflow?.state === "CUSTOMER_DECLINED_FINAL"} targetUrl={pendingConsent.content.targetUrl}
                 anchorText={pendingConsent.content.anchorText} articleText={pendingConsent.content.articleText}
                 canRequest={false} approvedChange={pendingConsent} />}
 

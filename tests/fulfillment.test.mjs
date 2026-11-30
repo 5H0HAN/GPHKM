@@ -227,6 +227,8 @@ test("supplier EML contains minimal body, encodes body, and blocks ambiguous res
   const rendered = renderSupplierEmail(packet, 2_000_000);
   assert.match(rendered.eml, /^To: editor@example\.net\r\n/);
   assert.match(rendered.eml, /Content-Transfer-Encoding: base64/);
+  assert.match(rendered.text, /Approved publication-ready article\./);
+  assert.doesNotMatch(rendered.text, /"type":"doc"/);
   const withPdf = renderSupplierEmail(packet, 2_000_000, Uint8Array.from([37, 80, 68, 70]));
   assert.match(withPdf.eml, /multipart\/mixed/);
   assert.match(withPdf.eml, /application\/pdf/);

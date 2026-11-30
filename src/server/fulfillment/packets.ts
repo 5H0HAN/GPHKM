@@ -957,7 +957,7 @@ export async function exportSupplierPacketPdf(headers: Headers, packetId: string
     await requirePacketAssignment(tx, packetId, actor);
     const packet = await loadCurrentPacket(tx, row, { blockUnresolvedSupplierFailure: true });
     const pdf = await buildSupplierPacketPdf(packet);
-    const rendered = renderSupplierEmail(packet, MAX_SUPPLIER_PACKET_BYTES);
+    const rendered = renderSupplierEmail(packet, Number.MAX_SAFE_INTEGER);
     const body = rendered.text;
     if (Buffer.byteLength(body, "utf8") + Buffer.byteLength(rendered.html, "utf8") + pdf.byteLength > MAX_SUPPLIER_PACKET_BYTES) {
       await tx.update(supplierPacket).set({ holdReason: "PACKET_SIZE_REVIEW", heldAt: new Date() }).where(eq(supplierPacket.id, packetId));

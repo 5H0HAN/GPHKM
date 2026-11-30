@@ -75,12 +75,17 @@ test("customer approved-content batch uses individually bound request IDs", () =
   const service = readFileSync(new URL("../src/server/orders/content-changes.ts", import.meta.url), "utf8");
   const page = readFileSync(new URL("../src/app/customer/orders/orders-view.tsx", import.meta.url), "utf8");
   const form = readFileSync(new URL("../src/app/customer/orders/content-change-form.tsx", import.meta.url), "utf8");
+  const requestForm = readFileSync(new URL("../src/app/customer/orders/content-change-request-form.tsx", import.meta.url), "utf8");
+  const action = readFileSync(new URL("../src/app/customer/orders/content-change-actions.ts", import.meta.url), "utf8");
   const customerCss = readFileSync(new URL("../src/app/customer/customer.module.css", import.meta.url), "utf8");
   assert.ok(service.includes("where request.id in (${sql.join(requestIds.map((requestId) => sql`${requestId}`), sql`, `)})"));
   assert.doesNotMatch(service, /any\(\$\{requestIds\}::text\[\]\)/);
   assert.match(page, /customer_content_changes_load_failed/);
   assert.match(page, /Order approval details could not be loaded/);
   assert.match(form, /props\.approvedChange \? null/);
+  assert.match(requestForm, /disabled=\{editsArticle && !articleValid\}/);
+  assert.match(action, /articleTextInvalid.*true/);
+  assert.match(action, /richArticleHasText\(value\)/);
   assert.match(customerCss, /\.placementCard > section\[aria-labelledby\^="change-"\] pre[^{}]*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/);
 });
 

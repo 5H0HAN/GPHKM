@@ -1,5 +1,5 @@
 import "server-only";
-import { PDFDocument, PDFString, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, PDFHexString, StandardFonts, rgb } from "pdf-lib";
 import { supplierDeliveryProjection, type SupplierPacket } from "../../modules/fulfillment/workflow.ts";
 import { decodeRichArticle, isSafeArticleUrl, type RichArticleMark, type RichArticleNode } from "../../modules/orders/rich-article.ts";
 
@@ -78,7 +78,24 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
   type StyledRun = { text: string; marks: RichArticleMark[] };
   const flattenInline = (nodes: RichArticleNode[]): StyledRun[] => nodes.flatMap((node) => node.type === "hardBreak"
     ? [{ text: "\n", marks: [] }]
-    : node.type === "text" ? [{ text: node.text ?? "", marks: node.marks ?? [] }] : flattenInline(node.content ?? []));
+    : node.type === "text" ? [{ text: (node.text ?? "").replace(/\t/g, " "), marks: node.marks ?? [] }] : flattenInline(node.content ?? []));
+  const orderedMarker = (type: unknown, value: number) => {
+    if (type === "a" || type === "A") {
+      let number = value;
+      let marker = "";
+      while (number > 0) { number -= 1; marker = String.fromCharCode((type === "a" ? 97 : 65) + number % 26) + marker; number = Math.floor(number / 26); }
+      return marker || String(value);
+    }
+    if (type === "i" || type === "I") {
+      let number = value;
+      let marker = "";
+      for (const [amount, symbol] of [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]] as const) {
+        while (number >= amount) { marker += symbol; number -= amount; }
+      }
+      return type === "i" ? marker.toLowerCase() : marker;
+    }
+    return String(value);
+  };
   const chooseFont = (marks: RichArticleMark[]) => marks.some((mark) => mark.type === "bold")
     ? marks.some((mark) => mark.type === "italic") ? boldItalic : bold
     : marks.some((mark) => mark.type === "italic") ? italic : regular;
@@ -109,7 +126,8 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
       if (marks.some((mark) => mark.type === "underline" || mark.type === "link")) page.drawLine({ start: { x, y: lineY - 1.5 }, end: { x: x + chunkWidth, y: lineY - 1.5 }, thickness: 0.45, color });
       if (marks.some((mark) => mark.type === "strike")) page.drawLine({ start: { x, y: lineY + size * 0.35 }, end: { x: x + chunkWidth, y: lineY + size * 0.35 }, thickness: 0.45, color });
       if (link && isSafeArticleUrl(link.attrs.href)) {
-        const annot = pdf.context.obj({ Type: "Annot", Subtype: "Link", Rect: [x, lineY - 2, x + chunkWidth, lineY + size + 2], Border: [0, 0, 0], A: { S: "URI", URI: PDFString.of(link.attrs.href) } });
+        const uri = new URL(link.attrs.href).href;
+        const annot = pdf.context.obj({ Type: "Annot", Subtype: "Link", Rect: [x, lineY - 2, x + chunkWidth, lineY + size + 2], Border: [0, 0, 0], A: { S: "URI", URI: PDFHexString.fromText(uri) } });
         page.node.addAnnot(pdf.context.register(annot));
       }
       x += chunkWidth;
@@ -117,7 +135,7 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
     };
     if (options.listPrefix) drawChunk(options.listPrefix, []);
     for (const run of runs) {
-      const pieces = run.text.match(/\n|[^\s]+\s*|\s+/gu) ?? [];
+      const pieces = run.text.match(/\n|[^\S\n]+|[^\s\n]+/gu) ?? [];
       for (const piece of pieces) {
         if (piece === "\n") { nextLine(); continue; }
         const font = chooseFont(run.marks);
@@ -138,10 +156,13 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
       for (const block of blocks) {
       if (block.type === "bulletList" || block.type === "orderedList") {
         for (const [index, item] of (block.content ?? []).entries()) {
-          const prefix = block.type === "bulletList" ? "- " : `${Number(block.attrs?.start ?? 1) + index}. `;
+          const prefix = block.type === "bulletList" ? "- " : `${orderedMarker(block.attrs?.type, Number(block.attrs?.start ?? 1) + index)}. `;
           let firstParagraph = true;
           for (const part of item.content ?? []) {
-            if (part.type === "bulletList" || part.type === "orderedList") drawBlocks([part], depth + 1);
+            if (["bulletList", "orderedList", "blockquote"].includes(part.type)) {
+              drawBlocks([part], depth + 1);
+              firstParagraph = false;
+            }
             else {
               drawArticleRuns(flattenInline(part.content ?? []), {
                 size: part.type === "heading" ? 10 : 9,

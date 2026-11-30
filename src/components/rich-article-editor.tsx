@@ -4,15 +4,15 @@ import { useEffect, useId, useState } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
-import { decodeRichArticle, encodeRichArticle, isSafeArticleUrl, normalizeRichArticle, RICH_ARTICLE_TEXT_LIMIT } from "@/modules/orders/rich-article";
+import { decodeRichArticle, encodeRichArticle, isSafeArticleUrl, normalizeRichArticle, RICH_ARTICLE_STORAGE_LIMIT, RICH_ARTICLE_TEXT_LIMIT } from "@/modules/orders/rich-article";
 import styles from "./rich-article-editor.module.css";
 
-type Props = { value: string; onChange: (value: string) => void; disabled?: boolean; label?: string };
+type Props = { value: string; onChange: (value: string) => void; onValidityChange?: (valid: boolean) => void; disabled?: boolean; label?: string };
 const SafeLink = Link.extend({
   addAttributes() { return { href: { default: null } }; },
 });
 
-export function RichArticleEditor({ value, onChange, disabled = false, label = "Article" }: Props) {
+export function RichArticleEditor({ value, onChange, onValidityChange, disabled = false, label = "Article" }: Props) {
   const [error, setError] = useState("");
   const editorId = useId().replaceAll(":", "");
   const helpId = `${editorId}-help`;
@@ -44,13 +44,22 @@ export function RichArticleEditor({ value, onChange, disabled = false, label = "
         if (current.getText().length > RICH_ARTICLE_TEXT_LIMIT) {
           setError(`Article text must be ${RICH_ARTICLE_TEXT_LIMIT.toLocaleString()} characters or fewer.`);
           onChange("");
+          onValidityChange?.(false);
+          return;
+        }
+        if (next.length > RICH_ARTICLE_STORAGE_LIMIT) {
+          setError(`Formatted article must be ${RICH_ARTICLE_STORAGE_LIMIT.toLocaleString()} characters or fewer.`);
+          onChange("");
+          onValidityChange?.(false);
           return;
         }
         setError("");
         onChange(next);
+        onValidityChange?.(true);
       } catch {
         setError("This article contains a formatting or link that cannot be saved. Remove it and try again.");
         onChange("");
+        onValidityChange?.(false);
       }
     },
   });
