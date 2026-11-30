@@ -928,6 +928,10 @@
 :global(.catalogItemDetails label) { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
 :global(.catalogItemDetails label > span) { color: var(--text-muted); font-size: 10px; }
 :global(.catalogItemDetails label:has(textarea)) { grid-column: 1 / -1; }
+:global(.catalogArticleField) { display: grid; gap: 6px; grid-column: 1 / -1; min-width: 0; color: var(--text-secondary); font-size: 12px; }
+:global(.catalogFieldLabel),:global(.catalogSharedArticle > span) { display: flex; gap: 7px; align-items: baseline; color: var(--text-secondary); font-size: 12px; }
+:global(.catalogFieldLabel span) { color: var(--text-muted); font-size: 10px; }
+:global(.catalogSharedGrid .catalogSharedArticle) { display: grid; grid-column: 1 / -1; gap: 6px; min-width: 0; }
 :global(.catalogItemDetails input:not([type="checkbox"])),:global(.catalogItemDetails textarea),:global(.catalogSharedGrid input),:global(.catalogSharedGrid textarea) { min-height: 44px; padding: 10px 11px; border: 1px solid var(--border-strong); background: var(--canvas); color: var(--text-primary); font: inherit; font-size: 13px; }
 :global(.catalogItemDetails textarea),:global(.catalogSharedGrid textarea) { resize: vertical; line-height: 1.55; }
 :global(.catalogItemDetails :is(input,textarea):focus-visible),:global(.catalogSharedGrid :is(input,textarea):focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }

@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { consentToContentChange, submitContentChangeRequest } from "@/server/orders/content-changes";
+import { richArticleHasText } from "@/modules/orders/rich-article";
 
 const field = (form: FormData, name: string) => {
   const value = form.get(name);
@@ -16,7 +17,7 @@ export async function submitContentChangeAction(form: FormData) {
     const patch: Record<string, unknown> = {};
     for (const key of ["targetUrl", "anchorText", "articleText", "instructions"]) {
       const value = field(form, key);
-      if (form.has(key) && value.trim()) patch[key] = value;
+      if (form.has(key) && (key === "articleText" ? richArticleHasText(value) : value.trim())) patch[key] = value;
     }
     await submitContentChangeRequest(await headers(), organizationId, itemId, patch);
   } catch { redirect(`/customer/orders?organizationId=${encodeURIComponent(organizationId)}&changeError=1`); }

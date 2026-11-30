@@ -1450,6 +1450,13 @@
       "when": 1795544699761,
       "tag": "0206_customer_cart_generation_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "7",
+      "when": 1796074638009,
+      "tag": "0207_safe_rich_customer_articles",
+      "breakpoints": true
     }
   ]
 }

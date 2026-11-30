@@ -882,8 +882,8 @@ export async function sendSupplierPacket(headers: Headers, packetId: string, res
     const attemptId = randomUUID();
     const pdf = attachPdf ? await buildSupplierPacketPdf(packet) : null;
     const rendered = renderSupplierEmail(packet, Number.MAX_SAFE_INTEGER, pdf ?? undefined);
-    const payloadJson = JSON.stringify({ from: config.from, to: [row.recipient], subject: rendered.subject, text: rendered.text, tags: [{ name: "gphkm_packet_attempt", value: attemptId }], ...(pdf ? { attachments: [{ filename: `${packetId}-instructions.pdf`, content: Buffer.from(pdf).toString("base64") }] } : {}) });
-    if (Buffer.byteLength(rendered.text, "utf8") + (pdf?.byteLength ?? 0) > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(rendered.eml, "utf8") > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(payloadJson, "utf8") > MAX_SUPPLIER_PACKET_BYTES) {
+    const payloadJson = JSON.stringify({ from: config.from, to: [row.recipient], subject: rendered.subject, text: rendered.text, html: rendered.html, tags: [{ name: "gphkm_packet_attempt", value: attemptId }], ...(pdf ? { attachments: [{ filename: `${packetId}-instructions.pdf`, content: Buffer.from(pdf).toString("base64") }] } : {}) });
+    if (Buffer.byteLength(rendered.text, "utf8") + Buffer.byteLength(rendered.html, "utf8") + (pdf?.byteLength ?? 0) > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(rendered.eml, "utf8") > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(payloadJson, "utf8") > MAX_SUPPLIER_PACKET_BYTES) {
       await tx.update(supplierPacket).set({ holdReason: "PACKET_SIZE_REVIEW", heldAt: new Date() }).where(eq(supplierPacket.id, packetId));
       return { sizeHeld: true as const };
     }
@@ -934,7 +934,7 @@ export async function exportSupplierPacketEml(headers: Headers, packetId: string
     const packet = await loadCurrentPacket(tx, row, { blockUnresolvedSupplierFailure: true });
     const pdf = attachPdf ? await buildSupplierPacketPdf(packet) : undefined;
     const rendered = renderSupplierEmail(packet, Number.MAX_SAFE_INTEGER, pdf);
-    if (Buffer.byteLength(rendered.text, "utf8") + (pdf?.byteLength ?? 0) > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(rendered.eml, "utf8") > MAX_SUPPLIER_PACKET_BYTES) {
+    if (Buffer.byteLength(rendered.text, "utf8") + Buffer.byteLength(rendered.html, "utf8") + (pdf?.byteLength ?? 0) > MAX_SUPPLIER_PACKET_BYTES || Buffer.byteLength(rendered.eml, "utf8") > MAX_SUPPLIER_PACKET_BYTES) {
       await tx.update(supplierPacket).set({ holdReason: "PACKET_SIZE_REVIEW", heldAt: new Date() }).where(eq(supplierPacket.id, packetId));
       return { eml: "", filename: `${packet.id}-v${packet.version}.eml`, heldForReview: true };
     }
@@ -957,8 +957,9 @@ export async function exportSupplierPacketPdf(headers: Headers, packetId: string
     await requirePacketAssignment(tx, packetId, actor);
     const packet = await loadCurrentPacket(tx, row, { blockUnresolvedSupplierFailure: true });
     const pdf = await buildSupplierPacketPdf(packet);
-    const body = renderSupplierEmail(packet, MAX_SUPPLIER_PACKET_BYTES).text;
-    if (Buffer.byteLength(body, "utf8") + pdf.byteLength > MAX_SUPPLIER_PACKET_BYTES) {
+    const rendered = renderSupplierEmail(packet, MAX_SUPPLIER_PACKET_BYTES);
+    const body = rendered.text;
+    if (Buffer.byteLength(body, "utf8") + Buffer.byteLength(rendered.html, "utf8") + pdf.byteLength > MAX_SUPPLIER_PACKET_BYTES) {
       await tx.update(supplierPacket).set({ holdReason: "PACKET_SIZE_REVIEW", heldAt: new Date() }).where(eq(supplierPacket.id, packetId));
       return { bytes: null, filename: `${packet.id}-v${packet.version}.pdf`, heldForReview: true };
     }

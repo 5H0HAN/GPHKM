@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeRichArticle, RICH_ARTICLE_STORAGE_LIMIT } from "./rich-article.ts";
 
 export type OrderContent = Readonly<{
   targetUrl: string;
@@ -47,8 +48,13 @@ export function validateContentChangePatch(input: Record<string, unknown>, writi
   for (const [key, raw] of Object.entries(input)) {
     if (typeof raw !== "string") throw new Error("Content changes must be text");
     const value = raw.trim();
-    const max = key === "targetUrl" ? 2048 : key === "anchorText" ? 200 : key === "articleText" ? 20000 : 4000;
+    const max = key === "targetUrl" ? 2048 : key === "anchorText" ? 200 : key === "articleText" ? RICH_ARTICLE_STORAGE_LIMIT : 4000;
     if (!value || value.length > max || CONTROL.test(value)) throw new Error(`${key} is invalid`);
+    if (key === "articleText") {
+      try { patch[key] = normalizeRichArticle(value, false); }
+      catch { throw new Error("Article formatting or link is invalid"); }
+      continue;
+    }
     if (key === "targetUrl") {
       let url: URL;
       try { url = new URL(value); } catch { throw new Error("Target URL must be a valid HTTP or HTTPS URL"); }

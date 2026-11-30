@@ -1,3 +1,5 @@
+import { normalizeRichArticle, RICH_ARTICLE_STORAGE_LIMIT } from "./rich-article.ts";
+
 export type CustomerCartDraft = {
   targetUrl: string;
   anchorText: string;
@@ -13,7 +15,7 @@ const fields = {
   targetUrl: 2048,
   anchorText: 200,
   instructions: 4000,
-  articleText: 20000,
+  articleText: RICH_ARTICLE_STORAGE_LIMIT,
   writingBrief: 4000,
 } as const;
 
@@ -30,6 +32,7 @@ export function validateCustomerCartDraft(value: unknown): CustomerCartDraft {
     }
     return [field, text];
   })) as Omit<CustomerCartDraft, "useWriting">;
+  draft.articleText = normalizeRichArticle(draft.articleText, true);
   if (input.useWriting !== undefined && typeof input.useWriting !== "boolean") throw new Error("Invalid cart details");
   const targetUrl = draft.targetUrl.trim();
   if (targetUrl) {

@@ -24,7 +24,7 @@ GPHKM presents one curated, GPHKM-managed marketplace to customers while staff p
 
 ## Operating Context
 
-Customers use a web workspace after verified sign-in. New organizations receive a 15-day browsing period. A settled qualifying wallet top-up unlocks continued browsing and eligible listing URLs for the policy-defined term. Customers select up to 25 listings per checkout, provide text-only order details, fund orders from the organization wallet, and follow GPHKM-branded milestones and updates.
+Customers use a web workspace after verified sign-in. New organizations receive a 15-day browsing period. A settled qualifying wallet top-up unlocks continued browsing and eligible listing URLs for the policy-defined term. Customers select up to 25 listings per checkout, provide safe rich-text articles with bounded text instructions, fund orders from the organization wallet, and follow GPHKM-branded milestones and updates.
 
 Staff use a separate web surface to maintain suppliers and listings, stage and review CSV/XLSX or public Google Sheets inventory, set customer prices and availability, manage assigned fulfillment, contact publication partners, and reconcile financial events. Suppliers do not sign in to GPHKM.
 

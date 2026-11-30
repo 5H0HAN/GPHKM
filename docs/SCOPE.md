@@ -18,6 +18,7 @@ V1 establishes a secure catalog-to-publication loop for customer organizations a
 - Multi-listing cart with up to 25 distinct listings and one placement per listing.
 - Custom Stripe USD wallet top-up checkout and wallet-funded order checkout.
 - Customer-provided article by default; optional paid GPHKM Writing add-on on eligible listings.
+- Safe rich-text entry for customer-provided articles, with supported Word/Docs formatting and HTTP/HTTPS links preserved through approved content and supplier handoff.
 - Text-only customer order details and supplements; bounded article/brief/instruction fields with no customer file uploads or order attachments.
 - Text-only Support requests with one active customer conversation per order and separate unlinked general Support cases, customer-safe statuses/replies, in-app and email notifications, and Support-managed organization closure.
 - Itemized order history, milestones, next-update date, balance, and Owner-visible recharge history.
@@ -86,7 +87,7 @@ Implement Stripe USD top-ups, immutable wallet ledger, $50 qualification, six-mo
 
 ### Slice 4 — Orders and customer content
 
-Implement 25-item bulk checkout, wallet debit, item/placement/writing-stage snapshots, text-only content and Support requests, order-level active Support conversations, unlinked general Support cases, content policy acceptance, consent/versioning, customer order views, and pre-handoff cancellation requests.
+Implement 25-item bulk checkout, wallet debit, item/placement/writing-stage snapshots, validated rich customer articles alongside bounded text content and Support requests, order-level active Support conversations, unlinked general Support cases, content policy acceptance, consent/versioning, customer order views, and pre-handoff cancellation requests.
 
 ### Slice 5 — Fulfillment and reporting
 

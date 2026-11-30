@@ -12,6 +12,7 @@ import { EquivalentOfferCard } from "./equivalent-offer-card";
 import { logSafeFailure } from "@/server/observability/safe-log";
 import { customerOrderStages, customerStageSummary } from "@/modules/fulfillment/console";
 import styles from "../customer.module.css";
+import { RichArticleView } from "@/components/rich-article-view";
 
 function milestoneLabel(value: string) {
   return customerStageSummary(value).label;
@@ -227,7 +228,7 @@ export async function CustomerOrdersView({ searchParams, view }: {
                   </section>}
                   <details className={styles.subDetails}>
                     <summary>{item.writingSelected ? "View writing brief" : "View submitted article"}</summary>
-                    <pre>{item.writingSelected ? item.writingBrief : item.articleText}</pre>
+                    {item.writingSelected ? <pre>{item.writingBrief}</pre> : <RichArticleView value={item.articleText} />}
                   </details>
                 </div>
               </details>

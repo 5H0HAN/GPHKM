@@ -10,8 +10,8 @@ Customer articles, writing briefs, target URLs, anchor text, and publication ins
 
 ## Decision
 
-- Customer order details and supplements are plain-text fields only in v1. No customer order file upload or attachment endpoint is provided.
-- Customer text is untrusted data: apply field-specific size/shape validation and context-aware output encoding; do not interpret it as HTML, scripts, templates, or executable markup.
+- Customer order details and supplements do not accept customer files or attachments. Customer-provided articles were originally plain text; that article-format choice is superseded by [ADR-0042](ADR-0042-safe-rich-customer-articles.md). Writing briefs, target URLs, anchor text, publication instructions, and Support fields remain bounded text/structured fields.
+- Customer text remains untrusted data: apply field-specific size/shape validation and context-aware output encoding; do not interpret it as HTML, scripts, templates, or executable markup. Rich articles use a validated structured document, never arbitrary HTML.
 - Staff CSV/XLSX imports use bounded, maintained, data-only parsing into isolated staging. Do not execute macros, formulas, embedded links, or external workbook references; reject formula cells and macro-enabled formats. Escape imported values in staff views and exports, including spreadsheet formula injection protection on exports.
 - An external antivirus service is not required for v1. Revisit only if accepted file types, the threat model, provider/hosting requirements, or incident evidence materially change.
 - Staff-only evidence uploads and GPHKM-generated supplier PDFs remain separate workflows with their own access, validation, and retention controls.

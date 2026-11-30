@@ -24,6 +24,7 @@ export const orderItemContentChangeRequest = pgTable("order_item_content_change_
   index("order_item_content_change_request_item_idx").on(t.orderItemId, t.createdAt),
   check("order_item_content_change_request_base_valid", sql`${t.baseVersion} >= 1`),
   check("order_item_content_change_request_purpose_valid", sql`${t.purpose} in ('CONTENT_CHANGE', 'RECIPIENT_RECONSENT')`),
+  check("order_item_content_change_request_article_bounds", sql`${t.articleText} is null or length(${t.articleText}) between 1 and 100000`),
 ]).enableRLS();
 
 export const orderItemContentVersion = pgTable("order_item_content_version", {
@@ -43,7 +44,7 @@ export const orderItemContentVersion = pgTable("order_item_content_version", {
 }, (t) => [
   unique("order_item_content_version_number_uq").on(t.orderItemId, t.version),
   index("order_item_content_version_item_idx").on(t.orderItemId, t.version),
-  check("order_item_content_version_text_bounds", sql`length(${t.targetUrl}) between 1 and 2048 and length(${t.anchorText}) between 1 and 200 and (${t.articleText} is null or length(${t.articleText}) between 1 and 20000) and length(${t.instructions}) <= 4000`),
+  check("order_item_content_version_text_bounds", sql`length(${t.targetUrl}) between 1 and 2048 and length(${t.anchorText}) between 1 and 200 and (${t.articleText} is null or length(${t.articleText}) between 1 and 100000) and length(${t.instructions}) <= 4000`),
   check("order_item_content_version_hash_valid", sql`${t.contentHash} ~ '^[0-9a-f]{64}$'`),
 ]).enableRLS();
 

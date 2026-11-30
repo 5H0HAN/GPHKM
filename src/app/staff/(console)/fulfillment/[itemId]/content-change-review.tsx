@@ -1,4 +1,5 @@
 import { reviewContentChangeAction } from "./content-change-actions";
+import { RichArticleView } from "@/components/rich-article-view";
 
 export type StaffContentChange = Readonly<{
   id: string;
@@ -24,7 +25,7 @@ export function ContentChangeReview(props: { itemId: string; requests: readonly 
         {request.patch.targetUrl !== null && <><dt>Requested target URL</dt><dd>{request.patch.targetUrl}</dd></>}
         {request.patch.anchorText !== null && <><dt>Requested anchor</dt><dd>{request.patch.anchorText}</dd></>}
       </dl>
-      {request.patch.articleText !== null && <><h4>Replacement article</h4><pre>{request.patch.articleText}</pre></>}
+      {request.patch.articleText !== null && <><h4>Replacement article</h4><RichArticleView value={request.patch.articleText} /></>}
       {request.patch.instructions !== null && <><h4>Additional instructions</h4><pre>{request.patch.instructions}</pre></>}
       {request.status === "REQUESTED" && <>
         <form action={reviewContentChangeAction}>

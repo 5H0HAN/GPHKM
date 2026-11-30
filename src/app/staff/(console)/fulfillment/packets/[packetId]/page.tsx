@@ -8,6 +8,7 @@ import { beginManualHandoffAction, markStuckAttemptUnknownAction, recordSupplier
 import styles from "../packets.module.css";
 import { RedirectingForm } from "../../redirecting-form";
 import { DeviceTimeField } from "../device-time-field";
+import { RichArticleView } from "@/components/rich-article-view";
 
 export const dynamic = "force-dynamic";
 export default async function SupplierPacketPage({ params, searchParams }: { params: Promise<{ packetId: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
@@ -79,7 +80,7 @@ export default async function SupplierPacketPage({ params, searchParams }: { par
     </section>
     {packet.items.map((item, index) => <section className={styles.panel} key={item.orderItemId}><h2>Placement {index + 1} · {item.reference}</h2>
       {item.placementRequirements.map((requirement) => <p key={requirement}>{requirement}</p>)}<p><strong>Target URL:</strong> {item.targetUrl}</p><p><strong>Anchor text:</strong> {item.anchorText}</p>
-      {item.instructions ? <><h3>Instructions</h3><p className={styles.pre}>{item.instructions}</p></> : null}<h3>Approved article</h3><pre className={styles.pre}>{item.article}</pre>
+      {item.instructions ? <><h3>Instructions</h3><p className={styles.pre}>{item.instructions}</p></> : null}<h3>Approved article</h3><RichArticleView className={styles.pre} value={item.article} />
     </section>)}
     <section className={styles.panel}><h2>Send through GPHKM</h2><p className={styles.muted}>{resendReady ? "Email provider configuration is present. Sending still requires the approved provider setup and a deliberate staff action." : "Sending is unavailable until Resend account, sender domain, webhook, and data-handling checks pass. Export EML or PDF for manual handoff."}</p>
       {latestProviderAttempt?.state === "ACCEPTED" ? <p className={styles.warning}>The provider accepted the previous send, but delivery is not confirmed here. Check Resend delivery status or the reconciliation queue before deciding whether to resend.</p> : null}

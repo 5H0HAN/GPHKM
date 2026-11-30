@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { renderRichArticleHtml } from "../orders/rich-article.ts";
 
 export type StaffRole = "ADMIN" | "FINANCE" | "SUPER_ADMIN";
 
@@ -397,7 +398,7 @@ export function legacySupplierPacketHash(packet: SupplierPacket): string {
   return hashCanonical(snapshot);
 }
 
-export function renderSupplierEmail(packet: SupplierPacket, maxEmlBytes: number, pdfAttachment?: Uint8Array): { subject: string; text: string; eml: string } {
+export function renderSupplierEmail(packet: SupplierPacket, maxEmlBytes: number, pdfAttachment?: Uint8Array): { subject: string; text: string; html: string; eml: string } {
   if (!Number.isSafeInteger(maxEmlBytes) || maxEmlBytes < 1) throw new Error("Configured EML size limit is invalid");
   const delivery = supplierDeliveryProjection(packet);
   const lines = [
@@ -417,17 +418,22 @@ export function renderSupplierEmail(packet: SupplierPacket, maxEmlBytes: number,
   ];
   const subject = `GPHKM publication instructions ${delivery.id}`;
   const text = lines.join("\r\n");
-  const body = Buffer.from(text, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+  const html = `<html><body><main><h1>GPHKM publication instructions</h1><p>Packet ${escapeHtml(delivery.id)} · Version ${delivery.version}</p>${delivery.items.map((item, index) => `<section><h2>Placement ${index + 1} · ${escapeHtml(item.reference)}</h2><ul>${item.placementRequirements.map((requirement) => `<li>${escapeHtml(requirement)}</li>`).join("")}</ul><p><strong>Target URL:</strong> ${escapeHtml(item.targetUrl)}<br><strong>Anchor text:</strong> ${escapeHtml(item.anchorText)}</p><h3>Approved article</h3><article>${renderRichArticleHtml(item.article)}</article>${item.instructions ? `<h3>Additional instructions</h3><p>${escapeHtml(item.instructions).replace(/\r\n?|\n/g, "<br>")}</p>` : ""}</section>`).join("")}<p>Packet reference: ${escapeHtml(delivery.id)}</p></main></body></html>`;
+  const textBody = Buffer.from(text, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
+  const htmlBody = Buffer.from(html, "utf8").toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
   const boundary = `gphkm_${delivery.id.replace(/[^A-Za-z0-9_-]/g, "_")}_${delivery.version}`;
+  const alternativeBoundary = `${boundary}_alt`;
+  const alternatives = [`--${alternativeBoundary}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", textBody, `--${alternativeBoundary}`, 'Content-Type: text/html; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", htmlBody, `--${alternativeBoundary}--`, ""];
   const parts = [
     `To: ${delivery.recipient}`,
     `Subject: ${encodeHeader(subject)}`,
     "MIME-Version: 1.0",
-    ...(pdfAttachment ? [`Content-Type: multipart/mixed; boundary=\"${boundary}\"`, "", `--${boundary}`, 'Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body, `--${boundary}`, 'Content-Type: application/pdf; name="publication-instructions.pdf"', 'Content-Disposition: attachment; filename="publication-instructions.pdf"', "Content-Transfer-Encoding: base64", "", Buffer.from(pdfAttachment).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "", `--${boundary}--`, ""] : ['Content-Type: text/plain; charset="UTF-8"', "Content-Transfer-Encoding: base64", "", body, ""]),
+    ...(pdfAttachment ? [`Content-Type: multipart/mixed; boundary=\"${boundary}\"`, "", `--${boundary}`, `Content-Type: multipart/alternative; boundary=\"${alternativeBoundary}\"`, "", ...alternatives, `--${boundary}`, 'Content-Type: application/pdf; name="publication-instructions.pdf"', 'Content-Disposition: attachment; filename="publication-instructions.pdf"', "Content-Transfer-Encoding: base64", "", Buffer.from(pdfAttachment).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "", `--${boundary}--`, ""] : [`Content-Type: multipart/alternative; boundary=\"${alternativeBoundary}\"`, "", ...alternatives]),
   ];
   const eml = parts.join("\r\n");
   if (Buffer.byteLength(eml, "utf8") > maxEmlBytes) throw new Error("EML exceeds the configured packet size limit");
-  return { subject, text, eml };
+  return { subject, text, html, eml };
 }
 
 export type PacketAttemptState = "READY" | "SENDING" | "ACCEPTED" | "DELIVERED" | "DELIVERY_ISSUE" | "UNKNOWN" | "MANUAL_EXPORTED" | "MANUAL_SENT" | "RECONCILED_FAILED";

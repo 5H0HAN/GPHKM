@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { contentChangeStatus, hashOrderContent, isStaleRecipientReconsent, mayRequestContentChange, mergeContentChange, validateContentChangePatch } from "../src/modules/orders/content-changes.ts";
+import { normalizeRichArticle } from "../src/modules/orders/rich-article.ts";
 
 test("content change accepts bounded text fields and rejects unsafe or irrelevant fields", () => {
   assert.deepEqual(validateContentChangePatch({ targetUrl: "https://example.test/path", anchorText: "new anchor" }, false), {
@@ -9,7 +10,7 @@ test("content change accepts bounded text fields and rejects unsafe or irrelevan
   });
   assert.throws(() => validateContentChangePatch({ targetUrl: "javascript:alert(1)" }, false), /HTTP or HTTPS/);
   assert.throws(() => validateContentChangePatch({ articleText: "wrong mode" }, true), /writing review/);
-  assert.deepEqual(validateContentChangePatch({ articleText: "replacement article" }, true, true), { articleText: "replacement article" });
+  assert.deepEqual(validateContentChangePatch({ articleText: "replacement article" }, true, true), { articleText: normalizeRichArticle("replacement article") });
   assert.throws(() => validateContentChangePatch({ articleText: "wrong mode" }, true, false), /writing review/);
   assert.throws(() => validateContentChangePatch({ articleText: "x".repeat(20_001) }, false), /invalid/);
   assert.throws(() => validateContentChangePatch({ arbitrary: "value" }, false), /Only text fields/);
