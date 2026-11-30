@@ -18,12 +18,9 @@ ALTER TABLE "customer_cart_item" ADD CONSTRAINT "customer_cart_item_draft_valid"
     and length(coalesce("customer_cart_item"."draft"->>'writingBrief', '')) <= 4000
     and coalesce("customer_cart_item"."draft"->>'targetUrl', '') !~ '[[:cntrl:][:space:]]'
     and coalesce("customer_cart_item"."draft"->>'anchorText', '') !~ '[[:cntrl:]]'
-    and translate(coalesce("customer_cart_item"."draft"->>'instructions', ''), E'
-	', '') !~ '[[:cntrl:]]'
-    and translate(coalesce("customer_cart_item"."draft"->>'articleText', ''), E'
-	', '') !~ '[[:cntrl:]]'
-    and translate(coalesce("customer_cart_item"."draft"->>'writingBrief', ''), E'
-	', '') !~ '[[:cntrl:]]'
+    and translate(coalesce("customer_cart_item"."draft"->>'instructions', ''), E'\n\r\t', '') !~ '[[:cntrl:]]'
+    and translate(coalesce("customer_cart_item"."draft"->>'articleText', ''), E'\n\r\t', '') !~ '[[:cntrl:]]'
+    and translate(coalesce("customer_cart_item"."draft"->>'writingBrief', ''), E'\n\r\t', '') !~ '[[:cntrl:]]'
   );--> statement-breakpoint
 DO $$
 DECLARE article_constraint record;
