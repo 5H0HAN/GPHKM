@@ -16,8 +16,9 @@ export async function getAccessPolicy(headers: Headers) {
 }
 
 export async function updateAccessPolicy(headers: Headers, input: {
-  minimumUsd: string;
-  duration: string;
+  enabled: boolean;
+  minimumUsd?: string;
+  duration?: string;
   expectedVersion: number;
   reason: string;
 }) {
@@ -28,11 +29,11 @@ export async function updateAccessPolicy(headers: Headers, input: {
     await tx.execute(sql`select set_config('app.user_id', ${actor.userId}, true)`);
     const { rows } = await tx.execute(sql`
       select * from public.gphkm_update_access_policy(
-        ${update.minimumMinor}::numeric, ${update.duration}, ${input.expectedVersion}, ${update.reason}
+        ${update.minimumMinor}::numeric, ${update.duration}, ${update.enabled}, ${input.expectedVersion}, ${update.reason}
       )
     `);
-    const row = rows[0] as { minimum_minor: string; duration: string; version: number; changed: boolean } | undefined;
+    const row = rows[0] as { minimum_minor: string; duration: string; enabled: boolean; version: number; changed: boolean } | undefined;
     if (!row) throw new Error("Access policy update failed");
-    return { minimumMinor: row.minimum_minor, duration: row.duration, version: row.version, changed: row.changed };
+    return { minimumMinor: row.minimum_minor, duration: row.duration, enabled: row.enabled, version: row.version, changed: row.changed };
   });
 }

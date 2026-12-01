@@ -125,9 +125,9 @@ Implement private supplier contacts, listing revisions, retail pricing, explicit
 
 ### Slice 3 — Wallet funding and access grants
 
-Implement an immutable organization wallet ledger, Stripe USD funding attempt, verified/deduplicated webhook handling, reconciliation, $50 qualifying top-up policy, and linked six-calendar-month access grants using UTC month arithmetic with end-of-month clamping. Keep access independent of remaining balance.
+Implement an immutable organization wallet ledger, Stripe USD funding attempt, verified/deduplicated webhook handling, reconciliation, configurable qualifying top-up policy, and linked access grants using UTC month arithmetic with end-of-month clamping. Super Admin may disable global marketplace access enforcement without changing the saved minimum or duration; grants are not created while bypass is active. Keep access independent of remaining balance.
 
-**Exit:** retries cannot duplicate wallet credit or grants; exact amount/currency/provider evidence is required; disputes and reversals affect only the linked grant as specified; wallet history remains available after catalog access expires.
+**Exit:** retries cannot duplicate wallet credit or grants; exact amount/currency/provider evidence is required; disputes and reversals affect only the linked grant as specified; bypass remains verified-user and active-membership scoped, is audited/versioned, preserves configured grant settings, and cannot create latent grants; wallet history remains available after catalog access expires.
 
 ### Slice 4 — Multi-listing orders
 

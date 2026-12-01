@@ -293,7 +293,7 @@ try {
   const accessPolicyPrivileges = await migration.query<{ can_read: boolean; direct_update: boolean; command_execute: boolean }>(
     `select has_table_privilege('gphkm_runtime', 'public.access_policy', 'SELECT') as can_read,
             has_table_privilege('gphkm_runtime', 'public.access_policy', 'UPDATE') as direct_update,
-            has_function_privilege('gphkm_runtime', 'public.gphkm_update_access_policy(numeric,text,integer,text)', 'EXECUTE') as command_execute`,
+            has_function_privilege('gphkm_runtime', 'public.gphkm_update_access_policy(numeric,text,boolean,integer,text)', 'EXECUTE') as command_execute`,
   );
   assert.deepEqual(accessPolicyPrivileges.rows[0], { can_read: true, direct_update: false, command_execute: true },
     "runtime reads the current policy but changes it only through the audited command");
@@ -464,25 +464,67 @@ try {
   phase = "checking audited Super Admin access policy command";
   await migration.query("SET LOCAL ROLE gphkm_runtime");
   await migration.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', '', true)", [superAdminA]);
-  const currentPolicy = await migration.query<{ minimum_minor: string; duration: string; version: number }>(
-    "select minimum_minor::text, duration, version from access_policy where id = 1",
+  const currentPolicy = await migration.query<{ minimum_minor: string; duration: string; enabled: boolean; version: number }>(
+    "select minimum_minor::text, duration, enabled, version from access_policy where id = 1",
   );
   const nextDuration = currentPolicy.rows[0]!.duration === "ONE_YEAR" ? "SIX_MONTHS" : "ONE_YEAR";
-  const policyUpdate = await migration.query<{ minimum_minor: string; duration: string; version: number; changed: boolean }>(
-    "select * from public.gphkm_update_access_policy($1::numeric, $2, $3, $4)",
-    [currentPolicy.rows[0]!.minimum_minor, nextDuration, currentPolicy.rows[0]!.version, "RLS smoke policy update"],
+  const policyUpdate = await migration.query<{ minimum_minor: string; duration: string; enabled: boolean; version: number; changed: boolean }>(
+    "select * from public.gphkm_update_access_policy($1::numeric, $2, $3, $4, $5)",
+    [currentPolicy.rows[0]!.minimum_minor, nextDuration, true, currentPolicy.rows[0]!.version, "RLS smoke policy update"],
   );
   assert.deepEqual(policyUpdate.rows[0], {
     minimum_minor: currentPolicy.rows[0]!.minimum_minor,
     duration: nextDuration,
+    enabled: true,
     version: currentPolicy.rows[0]!.version + 1,
     changed: true,
   }, "Super Admin command updates the policy with a new version");
+  const disabledPolicy = await migration.query<{ minimum_minor: string; duration: string; enabled: boolean; version: number; changed: boolean }>(
+    "select * from public.gphkm_update_access_policy(null, null, false, $1, $2)",
+    [policyUpdate.rows[0]!.version, "Temporarily open customer browsing"],
+  );
+  assert.deepEqual(disabledPolicy.rows[0], {
+    minimum_minor: currentPolicy.rows[0]!.minimum_minor,
+    duration: nextDuration,
+    enabled: false,
+    version: policyUpdate.rows[0]!.version + 1,
+    changed: true,
+  }, "disabling the policy preserves minimum and duration while incrementing the version");
+  const toggleAudit = await migration.query<{ enabled_from: string; enabled_to: string; minimum_from: string; minimum_to: string; reason: string }>(
+    `select metadata->>'enabledFrom' as enabled_from, metadata->>'enabledTo' as enabled_to,
+       metadata->>'minimumMinorFrom' as minimum_from, metadata->>'minimumMinorTo' as minimum_to,
+       metadata->>'reason' as reason from audit_event where actor_user_id = $1 and action = 'ACCESS_POLICY_UPDATED'
+         and metadata->>'reason' = $2 limit 1`, [superAdminA, "Temporarily open customer browsing"],
+  );
+  assert.deepEqual(toggleAudit.rows[0], {
+    enabled_from: "true", enabled_to: "false",
+    minimum_from: currentPolicy.rows[0]!.minimum_minor, minimum_to: currentPolicy.rows[0]!.minimum_minor,
+    reason: "Temporarily open customer browsing",
+  }, "the audit event records the mode change and proves the saved minimum was preserved");
+  await expectSqlState(migration, "changing grant terms while disabling access policy", "22023", () => migration.query(
+    "select * from public.gphkm_update_access_policy(10000, 'ONE_YEAR', false, $1, $2)",
+    [disabledPolicy.rows[0]!.version, "Grant terms are locked during bypass"],
+  ));
+  const reenabledPolicy = await migration.query<{ minimum_minor: string; duration: string; enabled: boolean; version: number; changed: boolean }>(
+    "select * from public.gphkm_update_access_policy($1::numeric, $2, true, $3, $4)",
+    [currentPolicy.rows[0]!.minimum_minor, nextDuration, disabledPolicy.rows[0]!.version, "Re-enable saved browsing policy"],
+  );
+  assert.deepEqual(reenabledPolicy.rows[0], {
+    minimum_minor: currentPolicy.rows[0]!.minimum_minor,
+    duration: nextDuration,
+    enabled: true,
+    version: disabledPolicy.rows[0]!.version + 1,
+    changed: true,
+  }, "re-enabling restores the saved grant settings");
+  await expectSqlState(migration, "stale browsing policy version", "40001", () => migration.query(
+    "select * from public.gphkm_update_access_policy(null, null, false, $1, 'Reject stale policy update')",
+    [disabledPolicy.rows[0]!.version],
+  ));
   const policyAudit = await migration.query<{ count: string }>(
     "select count(*)::text as count from audit_event where actor_user_id = $1 and action = 'ACCESS_POLICY_UPDATED' and target_id = '1'",
     [superAdminA],
   );
-  assert.equal(policyAudit.rows[0]?.count, "1", "the update writes its audit event in the same transaction");
+  assert.equal(policyAudit.rows[0]?.count, "3", "each effective policy update writes its audit event in the same transaction");
   await expectWriteDenied(migration, "direct access policy table update", () => migration.query(
     "update access_policy set version = version + 1 where id = 1",
   ));
@@ -490,8 +532,8 @@ try {
   await migration.query("SET LOCAL ROLE gphkm_runtime");
   await migration.query("select set_config('app.user_id', $1, true)", [adminA]);
   await expectWriteDenied(migration, "Admin access policy command", () => migration.query(
-    "select * from public.gphkm_update_access_policy(6000, 'SIX_MONTHS', $1, 'RLS smoke denied update')",
-    [policyUpdate.rows[0]!.version],
+    "select * from public.gphkm_update_access_policy(6000, 'SIX_MONTHS', true, $1, 'RLS smoke denied update')",
+    [reenabledPolicy.rows[0]!.version],
   ));
   await migration.query("RESET ROLE");
   await migration.query(
@@ -1568,21 +1610,39 @@ try {
     "update organization set created_at = now() - interval '16 days' where id = $1",
     [organizationB],
   );
+  await migration.query("update access_policy set enabled = false where id = 1");
   await migration.query("SET LOCAL ROLE gphkm_runtime");
   await migration.query(
     "select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)",
     [userB, organizationB],
   );
-  const expiredPaidAccess = await migration.query<{ active: boolean }>(
+  const bypassAccess = await migration.query<{ active: boolean }>(
     "select public.gphkm_customer_has_marketplace_access($1) as active", [organizationB],
   );
-  assert.equal(expiredPaidAccess.rows[0]?.active, false, "an organization without an active paid grant has no paid access");
+  assert.equal(bypassAccess.rows[0]?.active, true, "disabled enforcement grants browse access to an active organization member");
   const expiredListings = await migration.query<{ id: string }>("select id from marketplace_listing where id = $1", [listingFixture]);
-  assert.equal(expiredListings.rowCount, 0, "RLS hides catalog listings after trial expiry even when a listing URL is public");
+  assert.equal(expiredListings.rowCount, 1, "disabled enforcement allows a verified active member to browse live catalog listings after trial expiry");
   const expiredPublicUrl = await migration.query<{ website_url: string }>(
     "select website_url from marketplace_listing_url where listing_id = $1", [listingFixture],
   );
-  assert.equal(expiredPublicUrl.rowCount, 0, "RLS hides public listing URLs after trial expiry");
+  assert.equal(expiredPublicUrl.rowCount, 1, "disabled enforcement returns live listing URLs even when their public URL flag is false");
+  const mismatchedUrlActor = await migration.query<{ can_read: boolean }>(
+    "select public.gphkm_customer_can_read_listing_url($1, $2, $3) as can_read", [listingFixture, organizationB, userA],
+  );
+  assert.equal(mismatchedUrlActor.rows[0]?.can_read, false, "bypass cannot project a listing URL for a user other than the authenticated actor");
+  await migration.query("RESET ROLE");
+  await migration.query("update access_policy set enabled = true where id = 1");
+  await migration.query("SET LOCAL ROLE gphkm_runtime");
+  await migration.query(
+    "select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)",
+    [userB, organizationB],
+  );
+  const reenabledAccess = await migration.query<{ active: boolean }>(
+    "select public.gphkm_customer_has_marketplace_access($1) as active", [organizationB],
+  );
+  assert.equal(reenabledAccess.rows[0]?.active, false, "re-enabling enforcement restores the no-grant decision after the trial expired");
+  const reenabledListings = await migration.query<{ id: string }>("select id from marketplace_listing where id = $1", [listingFixture]);
+  assert.equal(reenabledListings.rowCount, 0, "re-enabling enforcement hides listings again when trial and grants are inactive");
   await migration.query("RESET ROLE");
   await migration.query("update organization set created_at = now() where id = $1", [organizationB]);
   await migration.query(

@@ -93,6 +93,7 @@ try {
   const financeId = randomUUID();
   const organizationId = randomUUID();
   const otherOrganizationId = randomUUID();
+  const listingId = randomUUID();
   const attemptId = randomUUID();
   const otherAttemptId = randomUUID();
   const sessionId = `cs_test_${randomUUID().replaceAll("-", "")}`;
@@ -109,11 +110,25 @@ try {
   await setup.query("insert into staff_account (user_id, role, active) values ($1, 'FINANCE', true)", [financeId]);
   await setup.query("insert into organization (id, name, created_by) values ($1, 'Top-up recovery fixture', $2), ($3, 'Other fixture', $4)",
     [organizationId, ownerId, otherOrganizationId, otherOwnerId]);
+  await setup.query("update organization set created_at = now() - interval '16 days' where id = $1", [otherOrganizationId]);
   await setup.query("insert into organization_member (id, organization_id, user_id, role, active) values ($1, $2, $3, 'OWNER', true), ($4, $2, $5, 'MEMBER', true)",
     [randomUUID(), organizationId, ownerId, randomUUID(), memberId]);
   await setup.query("insert into organization_member (id, organization_id, user_id, role, active) values ($1, $2, $3, 'OWNER', true), ($4, $2, $5, 'MEMBER', true)",
     [randomUUID(), otherOrganizationId, otherOwnerId, randomUUID(), memberId]);
   await setup.query("insert into wallet_account (organization_id, currency) values ($1, 'USD'), ($2, 'USD')", [organizationId, otherOrganizationId]);
+  await setup.query(
+    `insert into marketplace_listing (id, title, description, country_code, primary_language, categories,
+       retail_price_cents, link_type, link_validity, turnaround_days, allows_sports_and_gaming,
+       allows_pharmacy, allows_crypto, allows_foreign_language, sponsored_content_marking)
+     values ($1, 'Policy bypass fixture', 'Synthetic listing', 'US', 'English', ARRAY['General'],
+       1000, 'DOFOLLOW', 'PERMANENT', 30, false, false, false, false, true)`, [listingId],
+  );
+  await setup.query(
+    "insert into marketplace_listing_sourcing (listing_id, commercial_source, url_visible_without_recharge, created_by_user_id) values ($1, 'PLATFORM_OWNED', false, $2)",
+    [listingId, financeId],
+  );
+  await setup.query("insert into marketplace_listing_url (listing_id, website_url) values ($1, 'https://policy-bypass-fixture.invalid')", [listingId]);
+  await setup.query("update marketplace_listing set status = 'LIVE' where id = $1", [listingId]);
   await setup.query(
     `insert into payment_attempt (id, organization_id, actor_user_id, provider, state, amount_minor, currency,
        idempotency_key, request_hash, provider_checkout_session_id)
@@ -123,6 +138,42 @@ try {
       otherAttemptId, otherOrganizationId, otherOwnerId, `topup-${otherAttemptId}`, otherSessionId],
   );
   await setup.query("commit");
+
+  await runtime.query("begin");
+  await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [otherOwnerId, otherOrganizationId]);
+  const enforcedAccess = await runtime.query<{ active: boolean }>(
+    "select public.gphkm_customer_has_marketplace_access($1) as active", [otherOrganizationId],
+  );
+  assert.equal(enforcedAccess.rows[0]?.active, false, "enforced policy denies a member with no trial or grant");
+  assert.equal((await runtime.query("select id from marketplace_listing where id = $1", [listingId])).rowCount, 0,
+    "RLS hides live listings after the trial ends while policy is enabled");
+  assert.equal((await runtime.query("select website_url from marketplace_listing_url where listing_id = $1", [listingId])).rowCount, 0,
+    "RLS hides concealed listing URLs while policy is enabled");
+  await runtime.query("commit");
+
+  await setup.query("update access_policy set enabled = false where id = 1");
+  await runtime.query("begin");
+  await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [otherOwnerId, otherOrganizationId]);
+  const bypassAccess = await runtime.query<{ active: boolean }>(
+    "select public.gphkm_customer_has_marketplace_access($1) as active", [otherOrganizationId],
+  );
+  assert.equal(bypassAccess.rows[0]?.active, true, "disabled policy allows active members to browse without a trial or grant");
+  assert.equal((await runtime.query("select id from marketplace_listing where id = $1", [listingId])).rowCount, 1,
+    "RLS exposes the live listing during bypass");
+  assert.equal((await runtime.query("select website_url from marketplace_listing_url where listing_id = $1", [listingId])).rowCount, 1,
+    "RLS exposes listing URLs during bypass even when the listing URL flag is false");
+  const mismatchedUrl = await runtime.query<{ allowed: boolean }>(
+    "select public.gphkm_customer_can_read_listing_url($1, $2, $3) as allowed", [listingId, otherOrganizationId, ownerId],
+  );
+  assert.equal(mismatchedUrl.rows[0]?.allowed, false, "bypass still prevents projecting a URL for a different authenticated actor");
+  await runtime.query("commit");
+  await setup.query("update access_policy set enabled = true where id = 1");
+
+  await runtime.query("begin");
+  await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [otherOwnerId, otherOrganizationId]);
+  assert.equal((await runtime.query("select id from marketplace_listing where id = $1", [listingId])).rowCount, 0,
+    "re-enabling policy restores the catalog gate for an expired trial without grants");
+  await runtime.query("commit");
 
   await expectDenied(() => cancelAs(runtime, memberId, otherOrganizationId, otherAttemptId, otherSessionId));
   await expectDenied(() => cancelAs(runtime, ownerId, otherOrganizationId, otherAttemptId, otherSessionId));
@@ -335,6 +386,35 @@ try {
   assert.equal(Number(settled.rows[0]?.credits), 1, "Finance resolution posts exactly one canonical wallet credit");
   assert.equal(Number(settled.rows[0]?.grants), 1, "Finance resolution creates one qualifying access grant");
   assert.equal(settled.rows[0]?.case_state, "RESOLVED");
+
+  const bypassAttemptId = randomUUID();
+  const bypassSessionId = `cs_test_${randomUUID().replaceAll("-", "")}`;
+  const bypassEventId = `evt_${randomUUID().replaceAll("-", "")}`;
+  const bypassPaymentIntentId = `pi_${randomUUID().replaceAll("-", "")}`;
+  await setup.query(
+    `insert into payment_attempt (id, organization_id, actor_user_id, provider, state, amount_minor, currency,
+       idempotency_key, request_hash, provider_checkout_session_id)
+     values ($1, $2, $3, 'STRIPE', 'PENDING', 5000, 'USD', $4, $5, $6)`,
+    [bypassAttemptId, organizationId, ownerId, `topup-${bypassAttemptId}`, hash, bypassSessionId],
+  );
+  await setup.query("update access_policy set enabled = false where id = 1");
+  assert.equal(await processAsWebhook({ eventId: bypassEventId, eventType: "checkout.session.completed", attemptId: bypassAttemptId,
+    sessionId: bypassSessionId, paymentIntentId: bypassPaymentIntentId }), "PROCESSED",
+    "a verified top-up still settles while browsing enforcement is disabled");
+  await setup.query("update access_policy set enabled = true where id = 1");
+  const bypassSettlement = await setup.query(
+    `select a.state as attempt_state,
+       (select count(*) from wallet_ledger_entry l where l.organization_id = a.organization_id
+         and l.operation = 'STRIPE_TOP_UP' and l.idempotency_key = a.id) as credits,
+       (select count(*) from access_grant g where g.ledger_entry_id = (
+         select l.id from wallet_ledger_entry l where l.organization_id = a.organization_id
+           and l.operation = 'STRIPE_TOP_UP' and l.idempotency_key = a.id)) as grants
+       from payment_attempt a where a.id = $1`, [bypassAttemptId],
+  );
+  assert.equal(bypassSettlement.rows[0]?.attempt_state, "SETTLED");
+  assert.equal(Number(bypassSettlement.rows[0]?.credits), 1, "bypass-period top-up still credits the wallet exactly once");
+  assert.equal(Number(bypassSettlement.rows[0]?.grants), 0, "re-enabling does not activate a latent grant from a bypass-period top-up");
+
   await runtime.query("begin");
   await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [ownerId, organizationId]);
   const reviewClosed = await runtime.query<{ review_open: boolean }>(

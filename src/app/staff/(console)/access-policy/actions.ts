@@ -14,8 +14,9 @@ export async function updateAccessPolicyAction(form: FormData) {
   try {
     if (form.get("confirmed") !== "on") throw new Error("Confirmation required");
     await updateAccessPolicy(await headers(), {
-      minimumUsd: field(form, "minimumUsd"),
-      duration: field(form, "duration"),
+      enabled: field(form, "disablePolicy") !== "on",
+      minimumUsd: field(form, "minimumUsd") || undefined,
+      duration: field(form, "duration") || undefined,
       expectedVersion: Number(field(form, "version")),
       reason: field(form, "reason"),
     });

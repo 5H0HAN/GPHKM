@@ -234,6 +234,7 @@ export const accessPolicy = pgTable("access_policy", {
   id: integer("id").primaryKey(),
   minimumMinor: numeric("minimum_minor", { precision: 20, scale: 0 }).notNull(),
   duration: text("duration").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
   version: integer("version").notNull(),
   updatedBy: text("updated_by").references(() => user.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
