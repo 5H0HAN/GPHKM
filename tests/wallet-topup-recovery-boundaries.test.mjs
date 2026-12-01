@@ -80,3 +80,19 @@ test("customer return query is not used as payment evidence", async () => {
   const staffPage = await source("src/app/staff/(console)/reconciliation/page.tsx");
   assert.match(staffPage, /canceledTopUpResolved\?: string/);
 });
+
+test("same-request retry eligibility does not grant customer access to Finance cases", async () => {
+  const service = await source("src/server/wallet/topups.ts");
+  const openAttemptRead = service.slice(service.indexOf("export async function getOpenCustomerStripeTopUp"), service.indexOf("type WalletTopUpRecoveryAction"));
+  assert.match(openAttemptRead, /gphkm_customer_can_retry_stripe_topup/);
+  assert.doesNotMatch(openAttemptRead, /stripe_reconciliation_case|provider_event/);
+
+  const migration = await source("src/db/migrations/0217_owner_scoped_retry_check.sql");
+  assert.match(migration, /SECURITY DEFINER SET search_path = pg_catalog, public/);
+  assert.match(migration, /gphkm_is_active_org_owner\(org_id, actor_id\)/);
+  assert.match(migration, /a\.actor_user_id = actor_id/);
+  assert.match(migration, /a\.checkout_session_create_started_at > clock_timestamp\(\) - interval '23 hours'/);
+  assert.match(migration, /stripe_reconciliation_case/);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.gphkm_customer_can_retry_stripe_topup\(text\) FROM PUBLIC/);
+  assert.match(migration, /GRANT EXECUTE ON FUNCTION public\.gphkm_customer_can_retry_stripe_topup\(text\) TO gphkm_runtime/);
+});
