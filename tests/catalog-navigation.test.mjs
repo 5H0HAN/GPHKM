@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { resolveCatalogStep } from "../src/modules/orders/catalog-navigation.ts";
+import { canApplyCartHydration, resolveCatalogStep } from "../src/modules/orders/catalog-navigation.ts";
 
 test("catalog filters and pagination preserve native link navigation", async () => {
   const source = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
@@ -66,7 +66,11 @@ test("marketplace navigation opens listings while the floating cart explicitly o
   assert.match(orders, /customer\/catalog\?organizationId=\$\{encodeURIComponent\(organizationId\)\}&view=marketplace/);
   assert.match(page, /params\.view[\s\S]*viewIntent === "marketplace" \|\| viewIntent === "details"/);
   assert.match(catalog, /resolveCatalogStep\(\{ viewIntent, cartLoaded, selectedCount, savedStep/);
-  assert.match(catalog, /resolveCatalogStep\(\{\s*viewIntent,\s*cartLoaded: true/);
+  assert.match(catalog, /resolveCatalogStep\(\{\s*viewIntent: null,\s*cartLoaded: true/);
+  assert.match(catalog, /cartLoadedRef\.current && !canApplyCartHydration\(hydrationRevision, cartDraftRevisionRef\.current\)/);
+  assert.match(catalog, /cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /if \(nextStep === "browse"\) \{\s*if \(!hasPendingOffPageDraft\)/);
+  assert.match(catalog, /params\.set\("view", "marketplace"\)/);
   assert.match(catalog, /sessionStorage\.setItem\(cartStepStorageKey\(organizationId\), nextStep\)/);
   assert.match(catalog, /url\.searchParams\.delete\("view"\)/);
   assert.match(cart, /href=\{`\/customer\/catalog\?organizationId=\$\{encodeURIComponent\(organizationId\)\}&view=\$\{isMarketplace \? "marketplace" : "details"\}`\}/);
@@ -79,6 +83,11 @@ test("catalog navigation intent resolves against cart loading and each organizat
   assert.equal(resolveCatalogStep({ viewIntent: "details", cartLoaded: true, selectedCount: 0, savedStep: "details" }), "browse");
   assert.equal(resolveCatalogStep({ viewIntent: null, cartLoaded: true, selectedCount: 2, savedStep: "review" }), "review");
   assert.equal(resolveCatalogStep({ viewIntent: null, cartLoaded: false, selectedCount: 0, savedStep: "browse", fallbackStep: "details" }), "details");
+});
+
+test("cart hydration cannot overwrite a newer local edit", () => {
+  assert.equal(canApplyCartHydration(4, 4), true);
+  assert.equal(canApplyCartHydration(4, 5), false);
 });
 
 test("changed off-page selections reload through the customer projection and require fresh review", async () => {

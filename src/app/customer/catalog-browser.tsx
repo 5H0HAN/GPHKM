@@ -10,7 +10,7 @@ import { RichArticleEditor } from "@/components/rich-article-editor";
 import { RichArticleView } from "@/components/rich-article-view";
 import { normalizeRichArticle, richArticleHasText } from "@/modules/orders/rich-article";
 import { validateCustomerCartDraft } from "@/modules/orders/cart";
-import { resolveCatalogStep, type CatalogStep, type CatalogViewIntent } from "@/modules/orders/catalog-navigation";
+import { canApplyCartHydration, resolveCatalogStep, type CatalogStep, type CatalogViewIntent } from "@/modules/orders/catalog-navigation";
 
 type ItemDraft = {
   targetUrl: string;
@@ -174,6 +174,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   }, [organizationId]);
   const [cartLoadedOrganization, setCartLoadedOrganization] = useState<string | null>(null);
   const cartLoaded = cartLoadedOrganization === organizationId;
+  const cartLoadedRef = useRef(cartLoaded);
+  useLayoutEffect(() => { cartLoadedRef.current = cartLoaded; }, [cartLoaded]);
   const [cartErrorState, setCartErrorState] = useState({ organizationId, message: "" });
   const cartError = cartErrorState.organizationId === organizationId ? cartErrorState.message : "";
   const setCartError = useCallback((message: string) => { setCartErrorState({ organizationId, message }); }, [organizationId]);
@@ -206,6 +208,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   const cartTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const cartSavingRef = useRef(new Map<string, Promise<void>>());
   const cartSavingDraftsRef = useRef(new Map<string, ItemDraft>());
+  const cartDraftRevisionRef = useRef(0);
   const cartDirtyRef = useRef(new Set<string>());
   const cartSaveErrorRef = useRef("");
   const flushCartItemRef = useRef<(listingId: string) => Promise<void>>(async () => undefined);
@@ -232,6 +235,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+    const hydrationRevision = cartDraftRevisionRef.current;
     cartSaveErrorRef.current = "";
     cartVersionsRef.current = {};
     void fetch(`/api/customer/cart?organizationId=${encodeURIComponent(organizationId)}`, {
@@ -241,7 +245,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         listingId: string; listingRevision: number; version: number; generationId: string; draft: ItemDraft; listing: CustomerListing | null;
       }>; error?: string };
       if (!response.ok) throw new Error(result.error ?? "The shared cart could not be loaded.");
-      if (!active || controller.signal.aborted) return;
+      if (!active || controller.signal.aborted || (cartLoadedRef.current && !canApplyCartHydration(hydrationRevision, cartDraftRevisionRef.current))) return;
       const recoveryConflicts: string[] = [];
       const recovered = (result.items ?? []).map((item) => {
         const saved = readSessionCartDraft(organizationId, item.listingId);
@@ -296,14 +300,16 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         try { return sessionStorage.getItem(cartStepStorageKey(organizationId)); } catch { return null; }
       })();
       const nextStep = resolveCatalogStep({
-        viewIntent,
+        viewIntent: null,
         cartLoaded: true,
         selectedCount: Object.keys(restored).length,
         savedStep: savedStep === "details" || savedStep === "review" ? savedStep : "browse",
       });
       setStepForOrganization({ organizationId, step: nextStep });
-      if (nextStep === "browse" && !hasPendingOffPageDraft) {
-        try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
+      if (nextStep === "browse") {
+        if (!hasPendingOffPageDraft) {
+          try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
+        }
       } else {
         try { sessionStorage.setItem(cartStepStorageKey(organizationId), nextStep); } catch { /* The server cart still preserves the placement details. */ }
       }
@@ -326,7 +332,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       setCartError(message);
     });
     return () => { active = false; controller.abort(); };
-  }, [organizationId, listings, setCartError, setSelected, setStep, viewIntent]);
+  }, [organizationId, listings, setCartError, setSelected, setStep]);
 
   function notifyCartUpdated() {
     window.dispatchEvent(new Event("gphkm:customer-cart-updated"));
@@ -335,6 +341,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   function scheduleCartSave(listingId: string) {
     if (cartBusy) return;
     if (recoveryConflictIdsRef.current.has(listingId)) return;
+    cartDraftRevisionRef.current += 1;
     cartDirtyRef.current.add(listingId);
     cartSaveErrorRef.current = "";
     setCartError("");
@@ -956,6 +963,7 @@ export function CatalogFilters({ organizationId, search, category, country, lang
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const params = new URLSearchParams({ organizationId });
+    params.set("view", "marketplace");
     const query = String(data.get("q") ?? "").trim();
     const selectedCategory = String(data.get("category") ?? "");
     const selectedCountry = String(data.get("country") ?? "").trim().toUpperCase();
@@ -992,6 +1000,7 @@ export function CatalogPagination({ organizationId, search, category, country, l
   if (pageCount <= 1) return null;
   function pageHref(nextPage: number) {
     const params = new URLSearchParams({ organizationId, page: String(nextPage) });
+    params.set("view", "marketplace");
     if (search) params.set("q", search);
     if (category) params.set("category", category);
     if (country) params.set("country", country);

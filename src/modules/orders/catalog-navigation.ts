@@ -1,6 +1,10 @@
 export type CatalogStep = "browse" | "details" | "review";
 export type CatalogViewIntent = "marketplace" | "details" | null;
 
+export function canApplyCartHydration(requestRevision: number, currentRevision: number): boolean {
+  return requestRevision === currentRevision;
+}
+
 export function resolveCatalogStep({
   viewIntent,
   cartLoaded,
