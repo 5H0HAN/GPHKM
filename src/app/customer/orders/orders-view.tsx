@@ -111,7 +111,7 @@ export async function CustomerOrdersView({ searchParams, view }: {
           ? "Follow active placements here. Finished orders stay here for 48 hours after their final placement, then move to Order history."
           : "Review completed and resolved placements. Orders move here 48 hours after their final placement is finished."}</p>
       </div>
-      <Link className={styles.ordersBrowseLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}`}>Browse marketplace</Link>
+      <Link className={styles.ordersBrowseLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}&view=marketplace`}>Browse marketplace</Link>
     </header>
 
     <nav className={styles.ordersViews} aria-label="Order views">
@@ -136,7 +136,7 @@ export async function CustomerOrdersView({ searchParams, view }: {
         ? "New placements will appear here while they are in progress. Finished orders remain here for 48 hours after their last placement before moving to Order history."
         : "An order moves here 48 hours after all of its placements are complete or resolved. You can return to current orders at any time."}</p>
       {view === "current"
-        ? <Link className={styles.ordersPrimaryLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}`}>Explore the marketplace</Link>
+        ? <Link className={styles.ordersPrimaryLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}&view=marketplace`}>Explore the marketplace</Link>
         : <Link className={styles.ordersPrimaryLink} href={viewHref("current")}>View current orders</Link>}
     </section> : <div className={styles.ordersList}>
       {orders.map((order) => <article className={styles.orderCard} key={order.id}>

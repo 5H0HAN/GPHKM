@@ -9,10 +9,12 @@ import styles from "../customer.module.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ organizationId?: string | string[]; q?: string | string[]; category?: string | string[]; country?: string | string[]; language?: string | string[]; doFollowOnly?: string | string[]; page?: string | string[] }> }) {
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ organizationId?: string | string[]; q?: string | string[]; category?: string | string[]; country?: string | string[]; language?: string | string[]; doFollowOnly?: string | string[]; page?: string | string[]; view?: string | string[] }> }) {
   const workspace = await loadCustomerWorkspace();
   if (!workspace.authenticated) return null;
   const params = await searchParams;
+  const viewIntent = firstQueryValue(params.view);
+  const requestedView = viewIntent === "marketplace" || viewIntent === "details" ? viewIntent : null;
   const organizationId = selectedOrganizationId(workspace.organizations, firstQueryValue(params.organizationId));
   if (!organizationId) return <div className={styles.error}>A customer organization is required before the marketplace can be opened.</div>;
   const search = firstQueryValue(params.q);
@@ -64,7 +66,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
             <h2 className={styles.panelTitle}>{filters.search || filters.category || filters.country || filters.language || filters.doFollowOnly ? "No listings match these filters" : "No listings are available yet"}</h2>
             <p className={styles.panelText}>{filters.search || filters.category || filters.country || filters.language || filters.doFollowOnly ? "Clear a filter or try another search." : "Reviewed website offers will appear here when staff publishes them."}</p>
           </section>
-          <CatalogBrowser key={organizationId} organizationId={organizationId} listings={result.listings}
+          <CatalogBrowser key={organizationId} organizationId={organizationId} listings={result.listings} viewIntent={requestedView}
             filterProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, categories: LISTING_CATEGORY_NAMES, languages: LISTING_LANGUAGES }}
             pageProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, page: result.pagination.page, pageCount: result.pagination.pageCount, total: result.pagination.total }} />
         </>

@@ -34,7 +34,7 @@ export function WorkspaceNav({ organizations }: { organizations: { id: string }[
         {groups.map((group) => <div className={styles.navGroup} key={group.label}>
           <p className={styles.navGroupLabel}>{group.label}</p>
           <div className={styles.navGroupLinks}>{group.items.map((item) => (
-            <Link className={styles.navLink} href={organizationId ? `${item.href}?organizationId=${encodeURIComponent(organizationId)}` : item.href} key={item.href} aria-current={pathname === item.href || (item.href !== "/customer" && pathname.startsWith(`${item.href}/`)) ? "page" : undefined} onClick={() => setOpen(false)}>
+            <Link className={styles.navLink} href={organizationId ? `${item.href}?organizationId=${encodeURIComponent(organizationId)}${item.href === "/customer/catalog" ? "&view=marketplace" : ""}` : item.href} key={item.href} aria-current={pathname === item.href || (item.href !== "/customer" && pathname.startsWith(`${item.href}/`)) ? "page" : undefined} onClick={() => setOpen(false)}>
               <span className={styles.navGlyph} aria-hidden="true" />{item.label}
             </Link>
           ))}</div>

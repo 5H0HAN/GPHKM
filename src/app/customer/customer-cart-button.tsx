@@ -287,7 +287,7 @@ export function CustomerCartButton({ organizations }: { organizations: Organizat
           <button type="button" disabled={mutationBusy} onClick={() => { updateUi({ confirmClear: false }); clearTriggerRef.current?.focus(); }}>Keep cart</button>
         </div>}
       </>}
-      <Link className={styles.cartMarketplaceLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}`} onClick={() => updateUi({ open: false, confirmClear: false })}>Open marketplace</Link>
+      <Link className={styles.cartMarketplaceLink} href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}&view=${isMarketplace ? "marketplace" : "details"}`} onClick={() => updateUi({ open: false, confirmClear: false })}>{isMarketplace ? "View marketplace" : "Edit order details"}</Link>
     </section>}
   </div>;
 }

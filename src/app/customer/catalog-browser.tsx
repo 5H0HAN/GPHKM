@@ -10,6 +10,7 @@ import { RichArticleEditor } from "@/components/rich-article-editor";
 import { RichArticleView } from "@/components/rich-article-view";
 import { normalizeRichArticle, richArticleHasText } from "@/modules/orders/rich-article";
 import { validateCustomerCartDraft } from "@/modules/orders/cart";
+import { resolveCatalogStep, type CatalogStep, type CatalogViewIntent } from "@/modules/orders/catalog-navigation";
 
 type ItemDraft = {
   targetUrl: string;
@@ -147,16 +148,20 @@ type CatalogFilterProps = {
 };
 type CatalogPageProps = Omit<CatalogFilterProps, "categories" | "languages"> & { page: number; pageCount: number; total: number };
 
-export function CatalogBrowser({ organizationId, listings, filterProps, pageProps }: {
-  organizationId: string; listings: CustomerListing[]; filterProps: CatalogFilterProps; pageProps: CatalogPageProps;
+export function CatalogBrowser({ organizationId, listings, filterProps, pageProps, viewIntent }: {
+  organizationId: string; listings: CustomerListing[]; filterProps: CatalogFilterProps; pageProps: CatalogPageProps; viewIntent: CatalogViewIntent;
 }) {
   const router = useRouter();
-  const [stepForOrganization, setStepForOrganization] = useState<{ organizationId: string; step: "browse" | "details" | "review" }>({ organizationId, step: "browse" });
-  const step = stepForOrganization.organizationId === organizationId ? stepForOrganization.step : "browse";
+  const [stepForOrganization, setStepForOrganization] = useState<{ organizationId: string; step: CatalogStep }>({ organizationId, step: "browse" });
   const setStep = useCallback((nextStep: "browse" | "details" | "review") => {
     setStepForOrganization({ organizationId, step: nextStep });
     try { sessionStorage.setItem(cartStepStorageKey(organizationId), nextStep); } catch { /* The server cart still preserves the placement details. */ }
-  }, [organizationId]);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("view")) {
+      url.searchParams.delete("view");
+      router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    }
+  }, [organizationId, router]);
   const [selectedForOrganization, setSelectedForOrganization] = useState<{ organizationId: string; items: SelectedItems }>({ organizationId, items: {} });
   const selected = useMemo(() => selectedForOrganization.organizationId === organizationId ? selectedForOrganization.items : {}, [organizationId, selectedForOrganization]);
   const setSelected = useCallback((action: SelectedItems | ((current: SelectedItems) => SelectedItems)) => {
@@ -216,9 +221,11 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
   useLayoutEffect(() => { if (confirmClearCart) clearCartCancelRef.current?.focus(); }, [confirmClearCart]);
   useEffect(() => { if (disclosuresOutdated) outdatedDisclosureRef.current?.focus(); }, [disclosuresOutdated]);
-  useEffect(() => { if (step !== "browse") catalogFlowHeadingRef.current?.focus(); }, [step]);
   const selectedListings = Object.values(selected).flatMap((item) => item.listing ? [item.listing] : []);
   const selectedCount = Object.keys(selected).length;
+  const savedStep = stepForOrganization.organizationId === organizationId ? stepForOrganization.step : "browse";
+  const step = resolveCatalogStep({ viewIntent, cartLoaded, selectedCount, savedStep, fallbackStep: savedStep });
+  useEffect(() => { if (step !== "browse") catalogFlowHeadingRef.current?.focus(); }, [step]);
   const unavailableItems = Object.entries(selected).filter(([, item]) => !item.listing || item.unavailable);
   const total = selectedListings.reduce((sum, listing) => sum + listing.retailPriceCents + (selected[listing.id].draft.useWriting ? listing.writingPriceCents ?? 0 : 0), 0);
 
@@ -261,6 +268,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       }]));
       const serverListingIds = new Set((result.items ?? []).map((item) => item.listingId));
       const pageListingIds = new Set(listings.map((listing) => listing.id));
+      const hasPendingOffPageDraft = readSessionCartDraftListingIds(organizationId).some((listingId) => !serverListingIds.has(listingId) && !pageListingIds.has(listingId));
       const unconfirmedRecoveryDrafts = readUnconfirmedSessionCartDrafts(organizationId, listings);
       for (const { listing, saved } of unconfirmedRecoveryDrafts) {
         if (serverListingIds.has(listing.id)) continue;
@@ -283,15 +291,21 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       selectedRef.current = restored;
       recoveryConflictIdsRef.current = new Set(recoveryConflicts);
       setRecoveryConflictIds(recoveryConflicts);
-      const hasPendingOffPageDraft = readSessionCartDraftListingIds(organizationId).some((listingId) => !serverListingIds.has(listingId) && !pageListingIds.has(listingId));
       clearSessionCartDraftsExcept(organizationId, new Set(Object.keys(restored)), pageListingIds);
       const savedStep = (() => {
         try { return sessionStorage.getItem(cartStepStorageKey(organizationId)); } catch { return null; }
       })();
-      const nextStep = Object.keys(restored).length && (savedStep === "details" || savedStep === "review") ? savedStep : "browse";
+      const nextStep = resolveCatalogStep({
+        viewIntent,
+        cartLoaded: true,
+        selectedCount: Object.keys(restored).length,
+        savedStep: savedStep === "details" || savedStep === "review" ? savedStep : "browse",
+      });
       setStepForOrganization({ organizationId, step: nextStep });
       if (nextStep === "browse" && !hasPendingOffPageDraft) {
         try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
+      } else {
+        try { sessionStorage.setItem(cartStepStorageKey(organizationId), nextStep); } catch { /* The server cart still preserves the placement details. */ }
       }
       if (recoveryConflicts.length) {
         const message = "A placement changed in another tab. Your latest local edit is restored; review it and choose whether to save it over the shared version.";
@@ -312,7 +326,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       setCartError(message);
     });
     return () => { active = false; controller.abort(); };
-  }, [organizationId, listings, setCartError, setSelected, setStep]);
+  }, [organizationId, listings, setCartError, setSelected, setStep, viewIntent]);
 
   function notifyCartUpdated() {
     window.dispatchEvent(new Event("gphkm:customer-cart-updated"));
@@ -967,7 +981,7 @@ export function CatalogFilters({ organizationId, search, category, country, lang
     </select></label>
     <label className="catalogDoFollowFilter"><input type="checkbox" name="doFollowOnly" defaultChecked={doFollowOnly} /> DoFollow only</label>
     <button type="submit">Search</button>
-    {(search || category || country || language || doFollowOnly) && <Link href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}`}>Clear</Link>}
+    {(search || category || country || language || doFollowOnly) && <Link href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}&view=marketplace`}>Clear</Link>}
   </form>;
 }
 

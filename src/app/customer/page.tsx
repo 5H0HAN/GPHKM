@@ -74,7 +74,7 @@ export default async function CustomerHome({ searchParams }: { searchParams: Pro
           <h1 className={styles.title}>Good to see you{organization?.name ? `, ${organization.name}` : ""}</h1>
           <p className={styles.subtitle}>Your team’s placement work, account balance, and next steps in one place.</p>
         </div>
-        <Link className={styles.primaryAction} href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}` : "/customer/catalog"}>Browse marketplace <span aria-hidden="true">↗</span></Link>
+        <Link className={styles.primaryAction} href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}&view=marketplace` : "/customer/catalog?view=marketplace"}>Browse marketplace <span aria-hidden="true">↗</span></Link>
       </div>
       {!organization && <div className={styles.banner}><strong>Your organization is being set up.</strong> Once it is ready, your wallet and marketplace will appear here.</div>}
       <section className={styles.dashboardHome} aria-label="Workspace overview">
@@ -92,7 +92,7 @@ export default async function CustomerHome({ searchParams }: { searchParams: Pro
           <article className={styles.summaryCard}>
             <div className={styles.summaryTop}><span>Marketplace access</span><span className={styles.summaryMark} aria-hidden="true">◇</span></div>
             <strong className={styles.accessValue}>{!organization ? "Setting up" : access?.paidAccessActive ? "Active" : access?.trialActive ? "Trial access" : access ? "Recharge needed" : "Unavailable"}</strong>
-            <div className={styles.summaryBottom}><span>Browse reviewed placement options</span><Link href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}` : "/customer/catalog"}>Explore <span aria-hidden="true">↗</span></Link></div>
+            <div className={styles.summaryBottom}><span>Browse reviewed placement options</span><Link href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}&view=marketplace` : "/customer/catalog?view=marketplace"}>Explore <span aria-hidden="true">↗</span></Link></div>
           </article>
         </div>
 
@@ -112,7 +112,7 @@ export default async function CustomerHome({ searchParams }: { searchParams: Pro
             <span className={styles.emptyMark} aria-hidden="true">↗</span>
             <p className={styles.emptyTitle}>Your next placement starts here</p>
             <p className={styles.panelText}>Browse the marketplace to compare requirements and find the right site for your team.</p>
-            <Link className={styles.panelAction} href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}` : "/customer/catalog"}>Explore marketplace</Link>
+            <Link className={styles.panelAction} href={organization ? `/customer/catalog?organizationId=${encodeURIComponent(organization.id)}&view=marketplace` : "/customer/catalog?view=marketplace"}>Explore marketplace</Link>
           </div>}
           </section>
           <aside className={styles.homeSide} aria-label="Account details">
