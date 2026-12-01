@@ -363,6 +363,64 @@ try {
   );
   await runtimeA.query("commit");
 
+  // A provider acceptance sets the cancellation cutoff. The exact packet must
+  // still be exportable while its audited manual fallback reservation is open.
+  const providerAttemptId = randomUUID();
+  await runtimeA.query("begin");
+  await runtimeA.query("select set_config('app.user_id', $1, true)", [superAdminId]);
+  await runtimeA.query(
+    `insert into supplier_packet_attempt (id, packet_id, type, state, actor_user_id, recipient, idempotency_key, provider)
+     values ($1, $2, 'SEND', 'SENDING', $3, 'current@recovery.invalid', $4, 'RESEND')`,
+    [providerAttemptId, packetId, superAdminId, randomUUID()],
+  );
+  await runtimeA.query("commit");
+  await setup.query("begin");
+  await setup.query("alter table supplier_packet_attempt disable trigger user");
+  await setup.query("update supplier_packet_attempt set state = 'ACCEPTED', accepted_at = clock_timestamp() where id = $1", [providerAttemptId]);
+  await setup.query("alter table supplier_packet_attempt enable trigger user");
+  await setup.query("alter table order_item_fulfillment disable trigger user");
+  await setup.query("update order_item_fulfillment set handed_off_at = clock_timestamp() where order_item_id = $1", [itemIds[0]]);
+  await setup.query("alter table order_item_fulfillment enable trigger user");
+  await setup.query("commit");
+
+  const manualAttemptId = randomUUID();
+  await runtimeA.query("begin");
+  await runtimeA.query("select set_config('app.user_id', $1, true)", [superAdminId]);
+  await runtimeA.query(
+    `insert into supplier_packet_attempt (id, packet_id, type, state, actor_user_id, recipient, idempotency_key, resend_reason, provider)
+     values ($1, $2, 'MANUAL_SEND', 'SENDING', $3, 'current@recovery.invalid', $4, 'Recover after accepted provider send', null)`,
+    [manualAttemptId, packetId, superAdminId, randomUUID()],
+  );
+  for (const type of ["EML_EXPORT", "PDF_EXPORT"] as const) {
+    await runtimeA.query(
+      `insert into supplier_packet_attempt (id, packet_id, type, state, actor_user_id, recipient, idempotency_key, provider)
+       values ($1, $2, $3, 'EXPORTED', $4, 'current@recovery.invalid', $5, null)`,
+      [randomUUID(), packetId, type, superAdminId, randomUUID()],
+    );
+  }
+  await runtimeA.query("commit");
+
+  await setup.query("begin");
+  await setup.query("alter table supplier_packet_attempt disable trigger user");
+  await setup.query(
+    `update supplier_packet_attempt set state = 'MANUAL_SENT', sent_at = clock_timestamp(),
+       manual_message_reference = 'synthetic-reference', resolved_at = clock_timestamp() where id = $1`,
+    [manualAttemptId],
+  );
+  await setup.query("alter table supplier_packet_attempt enable trigger user");
+  await setup.query("commit");
+  await runtimeA.query("begin");
+  await runtimeA.query("select set_config('app.user_id', $1, true)", [superAdminId]);
+  await runtimeA.query("savepoint export_after_manual_sent");
+  await expectDenied(() => runtimeA.query(
+    `insert into supplier_packet_attempt (id, packet_id, type, state, actor_user_id, recipient, idempotency_key, provider)
+     values ($1, $2, 'EML_EXPORT', 'EXPORTED', $3, 'current@recovery.invalid', $4, null)`,
+    [randomUUID(), packetId, superAdminId, randomUUID()],
+  ), /post-cutoff retry requires fresh consent/);
+  await runtimeA.query("rollback to savepoint export_after_manual_sent");
+  await runtimeA.query("release savepoint export_after_manual_sent");
+  await runtimeA.query("rollback");
+
   await runtimeA.query("select set_config('app.user_id', $1, false)", [superAdminId]);
   const rlsRead = await runtimeA.query("select count(*)::int as count from supplier_fulfillment_recovery where id = $1", [recovered.recovery_id]);
   assert.equal(rlsRead.rows[0]?.count, 1, "assigned Super Admin can read the recovery event through runtime RLS");
@@ -377,7 +435,7 @@ try {
   await setup.query("release savepoint immutable_recovery");
   await setup.query("rollback");
 
-  console.log("Local supplier-recovery database regression passed: privilege and assignment checks, stale-route rejection, held-item packet blocking, concurrent idempotency, multi-outcome resolution, immutable history, scoped reads, same-route repeat failure with equivalent-offer recovery, and resumed packet-attempt validation.");
+  console.log("Local supplier-recovery database regression passed: privilege and assignment checks, stale-route rejection, held-item packet blocking, concurrent idempotency, multi-outcome resolution, immutable history, scoped reads, same-route repeat failure with equivalent-offer recovery, pre-cutoff export, accepted-send manual fallback EML/PDF export, and post-send export rejection.");
 } finally {
   await Promise.all([setup.end().catch(() => undefined), runtimeA.end().catch(() => undefined), runtimeB.end().catch(() => undefined)]);
   if (created) {

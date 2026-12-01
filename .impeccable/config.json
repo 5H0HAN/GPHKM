@@ -11,7 +11,7 @@
           "src/components/rich-article-editor.module.css"
         ],
         "createdAt": "2026-12-01T00:14:48.312Z",
-        "reason": "Pre-existing semantic blockquote border marks quoted article text; it is a neutral 2px rule, not a card side-tab accent."
+        "reason": "Intentional article blockquote styling preserves the semantic quote structure; this is not a card accent."
       },
       {
         "rule": "side-tab",
@@ -20,7 +20,7 @@
           "src/components/rich-article-view.module.css"
         ],
         "createdAt": "2026-12-01T00:14:48.334Z",
-        "reason": "Pre-existing semantic blockquote border marks quoted article text; it is a neutral 2px rule, not a card side-tab accent."
+        "reason": "Intentional article blockquote styling preserves the semantic quote structure; this is not a card accent."
       }
     ]
   }

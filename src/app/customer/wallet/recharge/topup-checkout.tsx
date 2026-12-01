@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { loadStripe } from "@stripe/stripe-js";
 import { CheckoutElementsProvider, ContactDetailsElement, PaymentElement, useCheckoutElements } from "@stripe/react-stripe-js/checkout";
 import styles from "./topup-checkout.module.css";
@@ -49,6 +50,7 @@ export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAv
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(returnedFromProvider);
   const [retryPending, setRetryPending] = useState(false);
+  const [blockedByExistingAttempt, setBlockedByExistingAttempt] = useState(false);
   const [error, setError] = useState("");
   const storageKey = `gphkm.wallet.topup.${organizationId}`;
 
@@ -88,6 +90,11 @@ export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAv
       });
       const body = await response.json() as Record<string, unknown>;
       if (!response.ok) {
+        if (body.code === "TOPUP_ALREADY_IN_PROGRESS") {
+          sessionStorage.removeItem(storageKey);
+          setRetryPending(false);
+          setBlockedByExistingAttempt(true);
+        }
         if (response.status === 400 || response.status === 403 || response.status === 503) {
           sessionStorage.removeItem(storageKey);
           setRetryPending(false);
@@ -109,6 +116,10 @@ export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAv
 
   if (submitted) return <p role="status" aria-live="polite" aria-atomic="true" className={customerStyles.panelText}>Payment confirmation is being checked. Your wallet changes only after Stripe sends a verified confirmation. Refresh the wallet in a moment to see the result.</p>;
   if (!checkoutAvailable) return <p className={customerStyles.panelText}>Wallet funding is temporarily unavailable while payment configuration and launch checks are completed. Your existing wallet and orders remain available.</p>;
+  if (blockedByExistingAttempt) return <div role="status" aria-live="polite" className={customerStyles.panelText}>
+    <p>{error || "A wallet top-up is already in progress for this organization. Check wallet activity or contact support before starting another."}</p>
+    <Link href={`/customer/wallet?organizationId=${encodeURIComponent(organizationId)}`}>Review wallet activity</Link>
+  </div>;
 
   return (
     <div className={styles.form}>

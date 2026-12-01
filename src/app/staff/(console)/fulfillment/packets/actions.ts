@@ -73,8 +73,10 @@ export async function recordSupplierAcknowledgementAction(form: FormData) {
 
 export async function reconcilePacketAttemptAction(form: FormData) {
   const packetId = get(form, "packetId");
+  const outcome = get(form, "outcome");
+  if (!(["ACCEPTED", "DELIVERY_ISSUE", "RECONCILED_FAILED"] as string[]).includes(outcome)) redirect(`/staff/fulfillment/packets/${encodeURIComponent(packetId)}?error=reconcile`);
   if (get(form, "deliveryIssue") === "1" && get(form, "confirmNotDelivered") !== "on") redirect(`/staff/fulfillment/packets/${encodeURIComponent(packetId)}?error=reconcile`);
-  try { await reconcileSupplierPacketAttempt(await headers(), { attemptId: get(form, "attemptId"), outcome: get(form, "outcome") as "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED", providerReference: get(form, "providerReference"), acceptedAt: get(form, "acceptedAt"), reason: get(form, "reason") }); }
+  try { await reconcileSupplierPacketAttempt(await headers(), { attemptId: get(form, "attemptId"), outcome: outcome as "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED", providerReference: get(form, "providerReference"), acceptedAt: get(form, "acceptedAt"), providerEvidenceReference: get(form, "providerEvidenceReference"), providerCheckWindow: get(form, "providerCheckWindow"), confirmProviderOutcome: get(form, "confirmProviderOutcome") === "on", confirmProviderNotAccepted: get(form, "confirmProviderNotAccepted") === "on", confirmNotDelivered: get(form, "confirmNotDelivered") === "on", reason: get(form, "reason") }); }
   catch { redirect(`/staff/fulfillment/packets/${encodeURIComponent(packetId)}?error=reconcile`); }
   redirect(`/staff/fulfillment/packets/${encodeURIComponent(packetId)}?reconciled=1`);
 }

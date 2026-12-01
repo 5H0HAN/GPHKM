@@ -8,6 +8,11 @@ const SAFE_DATABASE_REASONS = new Set([
   "listing is unavailable or order snapshot is invalid", "listing source unavailable",
   "wallet unavailable", "insufficient available wallet balance", "checkout idempotency already consumed",
   "packet item does not match the order-time fulfillment snapshot", "supplier packet must contain at least one item",
+  "resolve the current supplier failure before sending or exporting a packet",
+  "resolve the supplier failure through an accepted route or audited recovery before handoff",
+  "post-cutoff retry requires fresh consent and a Resend delivery attempt",
+  "supplier packet route, recipient, or active version is stale",
+  "supplier packet recipient or content consent is unavailable or stale",
 ]);
 const SAFE_PERMISSION_TARGET = /^permission denied for (function|table|sequence|schema) ([A-Za-z][A-Za-z0-9_.]{0,127})$/;
 

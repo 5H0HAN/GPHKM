@@ -9,7 +9,7 @@ import { orderItemContentChangeEvent, orderItemContentChangeRequest, orderItemCo
 import { supplierPacket, supplierPacketAcknowledgement, supplierPacketAttempt, supplierPacketAttemptEvent, supplierPacketItem, supplierPacketManualEvidence, supplierPacketProviderEvent } from "@/db/packet-schema";
 import { supplier, supplierContact } from "@/db/catalog-schema";
 import { supplierFulfillmentOutcome, supplierFulfillmentOutcomeResolution } from "@/db/supplier-outcome-schema";
-import { assertCompletePacketReplacement, assertPacketActionable, buildSupplierPacket, confirmManualSupplierReceipt, legacySupplierPacketHash, mayAccessSupplierPacket, mayStartManualPacketHandoff, monotonicProviderAttemptState, parseExplicitInstant, recordManualExportAttempt, recordManualHandoff, recordManualHandoffCutoff, renderSupplierEmail, resolveUnknownAttempt, startPacketAttempt, supplierShareContentHash, transitionItem, type ItemState, type PacketAttempt, type PacketAttemptState, type PacketItemInput, type SupplierPacket } from "@/modules/fulfillment/workflow";
+import { assertCompletePacketReplacement, assertNoUnresolvedProviderEvents, assertPacketActionable, buildSupplierPacket, confirmManualSupplierReceipt, legacySupplierPacketHash, mayAccessSupplierPacket, mayStartManualPacketHandoff, monotonicProviderAttemptState, parseExplicitInstant, recordManualExportAttempt, recordManualHandoff, recordManualHandoffCutoff, renderSupplierEmail, resolveUnknownAttempt, startPacketAttempt, supplierShareContentHash, transitionItem, type ItemState, type PacketAttempt, type PacketAttemptState, type PacketItemInput, type SupplierPacket } from "@/modules/fulfillment/workflow";
 import { requireStaffAccess } from "@/server/auth/staff";
 import { appendAuditEvent } from "@/server/audit/append";
 import { logSafeFailure } from "@/server/observability/safe-log";
@@ -491,7 +491,7 @@ export async function getSupplierPacket(headers: Headers, packetId: string) {
   return staffTx(headers, async (tx, actor) => {
     const [row] = await tx.select().from(supplierPacket).where(eq(supplierPacket.id, packetId)).limit(1);
     if (!row) throw new Error("Packet unavailable");
-    await lockPacketItemRows(tx, jsonPacket(row.packet));
+    const fulfillmentRows = await lockPacketItemRows(tx, jsonPacket(row.packet));
     await requirePacketAssignment(tx, packetId, actor);
     let packet: SupplierPacket;
     let staleSnapshot = false;
@@ -509,6 +509,12 @@ export async function getSupplierPacket(headers: Headers, packetId: string) {
       .from(supplierContact).where(and(eq(supplierContact.supplierId, row.supplierId), eq(supplierContact.isPrimary, true))).limit(1);
     const attempts = await tx.select().from(supplierPacketAttempt)
       .where(eq(supplierPacketAttempt.packetId, packetId)).orderBy(desc(supplierPacketAttempt.createdAt));
+    const unresolvedSupplierFailures = await tx.select({ itemId: supplierFulfillmentOutcome.orderItemId })
+      .from(supplierFulfillmentOutcome).where(and(
+        inArray(supplierFulfillmentOutcome.orderItemId, packet.items.map((item) => item.orderItemId)),
+        notExists(tx.select({ one: sql`1` }).from(supplierFulfillmentOutcomeResolution)
+          .where(eq(supplierFulfillmentOutcomeResolution.outcomeId, supplierFulfillmentOutcome.id))),
+      ));
     const [acknowledgement] = await tx.select().from(supplierPacketAcknowledgement)
       .where(eq(supplierPacketAcknowledgement.packetId, packetId)).limit(1);
     const manualEvidence = await tx.select({ id: supplierPacketManualEvidence.id, attemptId: supplierPacketManualEvidence.attemptId,
@@ -523,7 +529,7 @@ export async function getSupplierPacket(headers: Headers, packetId: string) {
     const stuckAttemptIds = attempts
       .filter((attempt) => attempt.type === "SEND" && attempt.state === "SENDING" && Date.now() - attempt.createdAt.getTime() >= STUCK_SEND_REVIEW_AFTER_MS)
       .map((attempt) => attempt.id);
-    return { packet, holdReason: row.holdReason, heldAt: row.heldAt, supplier: contact ? { name: contact.name, contactName: contactRow?.name ?? null, email: row.recipient } : null, attempts, acknowledgement: acknowledgement ?? null, manualEvidence, events, providerEvents, stuckAttemptIds, actorId: actor.userId, actorRole: actor.role, superseded: row.supersededAt !== null, staleSnapshot, recipientReconsentRetry };
+    return { packet, holdReason: row.holdReason, heldAt: row.heldAt, supplier: contact ? { name: contact.name, contactName: contactRow?.name ?? null, email: row.recipient } : null, attempts, acknowledgement: acknowledgement ?? null, manualEvidence, events, providerEvents, stuckAttemptIds, actorId: actor.userId, actorRole: actor.role, superseded: row.supersededAt !== null, staleSnapshot, recipientReconsentRetry, hasUnresolvedSupplierFailure: unresolvedSupplierFailures.length > 0, hasHandoffCutoff: fulfillmentRows.some((item) => item.handedOffAt !== null) };
   });
 }
 
@@ -889,6 +895,10 @@ export async function sendSupplierPacket(headers: Headers, packetId: string, res
     }
     const existingRows = await tx.select().from(supplierPacketAttempt).where(eq(supplierPacketAttempt.packetId, packetId));
     const attempts = existingRows.filter((a) => a.type === "SEND" || a.type === "MANUAL_SENT" || a.type === "MANUAL_SEND").map((attempt) => packetAttemptProjection(attempt, row.version));
+    const sendAttemptIds = new Set(attempts.map((attempt) => attempt.id));
+    const unresolvedEvents = sendAttemptIds.size ? await tx.select({ attemptId: supplierPacketProviderEvent.attemptId, state: supplierPacketProviderEvent.state })
+      .from(supplierPacketProviderEvent).where(and(inArray(supplierPacketProviderEvent.attemptId, [...sendAttemptIds]), eq(supplierPacketProviderEvent.state, "RECONCILIATION_REQUIRED"))) : [];
+    assertNoUnresolvedProviderEvents(sendAttemptIds, unresolvedEvents);
     const idempotencyKey = `gphkm-packet-${attemptId}`;
     const sendAttempt = startPacketAttempt({ packet, id: attemptId, actorId: actor.userId, actorRole: actor.role, attempts, revalidatedPacketHash: packet.contentHash, currentRecipient: row.recipient, at: new Date().toISOString(), deliberateResend: resendReason.trim().length > 0, resendReason });
     await tx.insert(supplierPacketAttempt).values({ id: sendAttempt.id, packetId, type: "SEND", state: "SENDING", actorUserId: actor.userId, recipient: row.recipient, idempotencyKey, resendReason: resendReason.trim() || null, provider: "RESEND" });
@@ -1152,16 +1162,22 @@ export async function downloadSupplierPacketEvidence(headers: Headers, packetId:
   return { bytes, filename: row.fileName };
 }
 
-export async function reconcileSupplierPacketAttempt(headers: Headers, input: { attemptId: string; outcome: "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED"; providerReference?: string; acceptedAt?: string; reason: string }) {
+export async function reconcileSupplierPacketAttempt(headers: Headers, input: { attemptId: string; outcome: "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED"; providerReference?: string; acceptedAt?: string; providerEvidenceReference?: string; providerCheckWindow?: string; confirmProviderOutcome?: boolean; confirmProviderNotAccepted?: boolean; confirmNotDelivered?: boolean; reason: string }) {
   if (!validId(input.attemptId) || !input.reason.trim() || input.reason.length > 1000) throw new Error("Reconciliation details are required");
+  if (!(<string[]>["ACCEPTED", "DELIVERY_ISSUE", "RECONCILED_FAILED"]).includes(input.outcome)) throw new Error("Provider outcome is invalid");
   return staffTx(headers, async (tx, actor) => {
     const [attempt] = await tx.select().from(supplierPacketAttempt).where(eq(supplierPacketAttempt.id, input.attemptId)).for("update").limit(1);
     if (!attempt || attempt.type !== "SEND" || !["UNKNOWN", "DELIVERY_ISSUE"].includes(attempt.state)) throw new Error("Unresolved send attempt unavailable");
     const [packetRow] = await tx.select().from(supplierPacket).where(eq(supplierPacket.id, attempt.packetId)).limit(1);
     if (!packetRow) throw new Error("Packet unavailable");
     await requirePacketAssignment(tx, packetRow.id, actor);
+    if (input.outcome === "RECONCILED_FAILED") {
+      const unresolvedEvents = await tx.select({ attemptId: supplierPacketProviderEvent.attemptId, state: supplierPacketProviderEvent.state })
+        .from(supplierPacketProviderEvent).where(and(eq(supplierPacketProviderEvent.attemptId, attempt.id), eq(supplierPacketProviderEvent.state, "RECONCILIATION_REQUIRED")));
+      assertNoUnresolvedProviderEvents(new Set([attempt.id]), unresolvedEvents);
+    }
     if (attempt.state === "DELIVERY_ISSUE") {
-      if (input.outcome !== "RECONCILED_FAILED") throw new Error("A delivery issue can only be cleared after confirming the message was not delivered");
+      if (input.outcome !== "RECONCILED_FAILED" || !input.confirmNotDelivered) throw new Error("A delivery issue can only be cleared after confirming the message was not delivered");
       const resolvedAt = new Date();
       await tx.insert(supplierPacketAttemptEvent).values({ id: randomUUID(), attemptId: attempt.id,
         actorUserId: actor.userId, actorKind: "STAFF", fromState: "DELIVERY_ISSUE", toState: "RECONCILED_FAILED",
@@ -1173,10 +1189,14 @@ export async function reconcileSupplierPacketAttempt(headers: Headers, input: { 
         metadata: { fromState: "DELIVERY_ISSUE", toState: "RECONCILED_FAILED", result: "RECONCILED", packetId: packetRow.id } });
       return { attemptId: attempt.id, state: "RECONCILED_FAILED" as const };
     }
-    const resolved = resolveUnknownAttempt({ attempt: packetAttemptProjection(attempt, packetRow.version), outcome: input.outcome, actorId: actor.userId, actorRole: actor.role, at: new Date().toISOString(), reason: input.reason, providerReference: input.providerReference, providerAcceptedAt: input.acceptedAt });
-    await tx.insert(supplierPacketAttemptEvent).values({ id: randomUUID(), attemptId: attempt.id, actorUserId: actor.userId, actorKind: "STAFF", fromState: attempt.state, toState: resolved.state, reasonCode: "UNKNOWN_OUTCOME_RECONCILED", reference: input.providerReference?.trim() ?? input.reason.trim().slice(0, 200) });
+    const resolved = resolveUnknownAttempt({ attempt: packetAttemptProjection(attempt, packetRow.version), outcome: input.outcome, actorId: actor.userId, actorRole: actor.role, at: new Date().toISOString(), reason: input.reason, providerReference: input.providerReference, providerAcceptedAt: input.acceptedAt, providerEvidenceReference: input.providerEvidenceReference, providerCheckWindow: input.providerCheckWindow, confirmProviderOutcome: input.confirmProviderOutcome, confirmProviderNotAccepted: input.confirmProviderNotAccepted });
+    const evidenceReference = input.outcome === "RECONCILED_FAILED"
+      ? `evidence=${input.providerEvidenceReference?.trim() ?? ""}; window=${input.providerCheckWindow?.trim() ?? ""}; reason=${input.reason.trim()}`
+      : input.providerReference?.trim() ?? input.reason.trim().slice(0, 200);
+    const eventReasonCode = input.outcome === "RECONCILED_FAILED" ? "UNKNOWN_PROVIDER_NON_ACCEPTANCE_CONFIRMED" : "UNKNOWN_OUTCOME_RECONCILED";
+    await tx.insert(supplierPacketAttemptEvent).values({ id: randomUUID(), attemptId: attempt.id, actorUserId: actor.userId, actorKind: "STAFF", fromState: attempt.state, toState: resolved.state, reasonCode: eventReasonCode, reference: evidenceReference });
     await tx.update(supplierPacketAttempt).set({ state: resolved.state, providerReference: resolved.providerReference, acceptedAt: resolved.acceptedAt ? new Date(resolved.acceptedAt) : null, resolvedAt: resolved.resolvedAt ? new Date(resolved.resolvedAt) : new Date(), updatedAt: new Date() }).where(eq(supplierPacketAttempt.id, attempt.id));
-    await appendAuditEvent(tx, { actorUserId: actor.userId, action: "SUPPLIER_PACKET_UNKNOWN_RECONCILED", targetType: "SUPPLIER_PACKET_ATTEMPT", targetId: attempt.id, reasonCode: "UNKNOWN_OUTCOME_RECONCILED", metadata: { fromState: attempt.state, toState: resolved.state, result: "RECONCILED" } });
+    await appendAuditEvent(tx, { actorUserId: actor.userId, action: "SUPPLIER_PACKET_UNKNOWN_RECONCILED", targetType: "SUPPLIER_PACKET_ATTEMPT", targetId: attempt.id, reasonCode: eventReasonCode, metadata: { fromState: attempt.state, toState: resolved.state, result: "RECONCILED" } });
     if (resolved.state === "ACCEPTED" || resolved.state === "DELIVERY_ISSUE") {
       await recordProviderAcceptanceCutoff(tx, {
         itemIds: jsonPacket(packetRow.packet).items.map((item) => item.orderItemId), actorId: actor.userId,

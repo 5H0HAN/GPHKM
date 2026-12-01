@@ -95,6 +95,17 @@ test("recharge UI hides the payment form when server configuration or live launc
   assert.match(checkout, /role="status" aria-live="polite" aria-atomic="true" className=\{customerStyles\.panelText\}>Payment confirmation is being checked/);
 });
 
+test("an existing open top-up is reported as a conflict and stops the customer retry loop", async () => {
+  const route = await readFile(new URL("../src/app/api/customer/wallet/top-ups/route.ts", import.meta.url), "utf8");
+  const checkout = await readFile(new URL("../src/app/customer/wallet/recharge/topup-checkout.tsx", import.meta.url), "utf8");
+  assert.match(route, /details\.constraint === "payment_attempt_one_open_topup_per_org"/);
+  assert.match(route, /code: "TOPUP_ALREADY_IN_PROGRESS"/);
+  assert.match(route, /status === 409/);
+  assert.match(checkout, /body\.code === "TOPUP_ALREADY_IN_PROGRESS"/);
+  assert.match(checkout, /setBlockedByExistingAttempt\(true\)/);
+  assert.match(checkout, /Review wallet activity/);
+});
+
 test("recharge returns to the authorized payment organization and describes the current access policy", async () => {
   const returnUrl = stripeWalletReturnUrl("org-123&session_id=other", { CUSTOMER_APP_URL: "https://customer.example" });
   const parsed = new URL(returnUrl);

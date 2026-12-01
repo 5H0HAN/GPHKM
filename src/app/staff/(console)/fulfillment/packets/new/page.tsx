@@ -39,6 +39,7 @@ export default async function NewPacketPage({ searchParams }: { searchParams: Pr
     <RedirectingForm action={preparePacketsAction} className={styles.panel}>
       <input type="hidden" name="orderId" value={query.orderId} />
       <p className={styles.muted}>{eligibleCount} of {rows.length} items are ready for a supplier packet. Items need an Admin assignment, customer consent, and publication-ready content.</p>
+      <p className={styles.muted}>Packets are always limited to this order and one supplier. When replacing an existing packet, select every item in that packet; partial replacements are blocked so the supplier never receives an incomplete version.</p>
       <div className={styles.items}>{rows.map((row) => <label className={styles.item} key={row.orderItemId}>
         <span className={styles.checks}><input type="checkbox" name="itemIds" value={row.orderItemId} disabled={!row.eligible} required={false} />
           <span><strong>{row.listingTitle}</strong><br /><span className={styles.muted}>Item {row.orderItemId.slice(0, 8)} · {row.state.replaceAll("_", " ")}</span><br />{row.eligible ? "Ready for packet preparation" : row.blockReason ?? "Not available to this Admin"}</span>

@@ -45,3 +45,4 @@ ADRs capture material choices and their consequences. Product behavior details r
 - [ADR-0041: Persist the shared organization cart](ADR-0041-persistent-shared-organization-cart.md)
 - [ADR-0042: Safe rich text for customer-provided articles](ADR-0042-safe-rich-customer-articles.md)
 - [ADR-0043: Assignment-scoped customer and source details on fulfillment](ADR-0043-assigned-fulfillment-party-details.md)
+- [ADR-0044: Evidence-backed reconciliation of unknown supplier sends](ADR-0044-evidence-backed-unknown-supplier-send-failure.md)

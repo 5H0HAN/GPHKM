@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { exportSupplierPacketPdf } from "@/server/fulfillment/packets";
+import { logSafeFailure } from "@/server/observability/safe-log";
 
 import { UnsupportedSupplierPacketPdfTextError } from "@/server/fulfillment/pdf";
 
@@ -15,6 +17,7 @@ export async function GET(_request: Request, context: { params: Promise<{ packet
     if (error instanceof UnsupportedSupplierPacketPdfTextError) {
       return NextResponse.json({ error: error.message }, { status: 422, headers: { "Cache-Control": "no-store" } });
     }
+    logSafeFailure("supplier_packet_export_failed", error, randomUUID(), { reasonCode: "PDF_EXPORT" });
     return NextResponse.json({ error: "Packet export is unavailable." }, { status: 404, headers: { "Cache-Control": "no-store" } });
   }
 }
