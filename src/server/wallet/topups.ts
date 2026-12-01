@@ -108,14 +108,7 @@ export async function getOpenCustomerStripeTopUp(headers: Headers, organizationI
       state: paymentAttempt.state,
       createdAt: paymentAttempt.createdAt,
       hasCheckoutSession: paymentAttempt.providerCheckoutSessionId,
-      canRetrySameRequest: sql<boolean>`case when ${paymentAttempt.state} in ('CREATED', 'PENDING')
-        and ${paymentAttempt.providerCheckoutSessionId} is null
-        and ${paymentAttempt.actorUserId} = current_setting('app.user_id', true)
-        and ${paymentAttempt.checkoutSessionCreateStartedAt} > clock_timestamp() - interval '23 hours'
-        and not exists (select 1 from public.provider_event e where e.payment_attempt_id = ${paymentAttempt.id})
-        and not exists (select 1 from public.stripe_reconciliation_case c
-          where c.payment_attempt_id = ${paymentAttempt.id} and c.state = 'OPEN')
-        then true else false end`,
+      canRetrySameRequest: sql<boolean>`public.gphkm_customer_can_retry_stripe_topup(${paymentAttempt.id})`,
     }).from(paymentAttempt).where(and(
       eq(paymentAttempt.organizationId, organizationId),
       eq(paymentAttempt.provider, "STRIPE"),

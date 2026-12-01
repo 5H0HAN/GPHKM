@@ -147,6 +147,15 @@ try {
   );
   await runtime.query("begin");
   await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [otherOwnerId, otherOrganizationId]);
+  const privateCaseRead = await runtime.query<{ allowed: boolean }>(
+    "select has_table_privilege(current_user, 'public.stripe_reconciliation_case', 'select') as allowed",
+  );
+  assert.equal(privateCaseRead.rows[0]?.allowed, false, "the customer runtime role must not read private Stripe reconciliation cases");
+  const missingSessionRetry = await runtime.query<{ allowed: boolean }>(
+    "select public.gphkm_customer_can_retry_stripe_topup($1::text) as allowed", [missingSessionAttemptId],
+  );
+  assert.equal(missingSessionRetry.rows[0]?.allowed, true,
+    "an Owner can retry the same recent sessionless request without table access to Finance reconciliation cases");
   const missingSessionRecovery = await runtime.query<{ allowed: boolean }>(
     "select public.gphkm_customer_can_recover_stripe_topup($1) as allowed", [missingSessionAttemptId],
   );
