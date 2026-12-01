@@ -85,6 +85,10 @@ test("cart accepts updated terms for off-page saved listings and protects pendin
   assert.match(catalog, /if \(recoveryConflictIdsRef\.current\.has\(listingId\)\) return/);
   assert.match(catalog, /if \(recoveryConflictIdsRef\.current\.size\) throw new Error\("Choose which saved version to keep before continuing\."\)/);
   assert.match(catalog, /for \(const listingId of resolvedListingIds\) updated\.delete\(listingId\)/);
+  assert.match(catalog, /function validateRecoverableDraft\(value: unknown\): ItemDraft/);
+  assert.match(catalog, /validateCustomerCartDraft\(\{ \.\.\.input, targetUrl: "" \}\), targetUrl/);
+  assert.match(catalog, /recoveryConflictIdsRef\.current\.delete\(listingId\)/);
+  assert.match(catalog, /recoveryConflictIdsRef\.current\.clear\(\)/);
   assert.match(catalog, /cartStepStorageKey\(organizationId\)/);
   assert.match(catalog, /readSessionCartDraftListingIds\(organizationId\)\.some\(\(listingId\) => !serverListingIds\.has\(listingId\) && !pageListingIds\.has\(listingId\)\)/);
   assert.match(catalog, /if \(knownListingIds\.has\(listingId\) && !retainedListingIds\.has\(listingId\)\) sessionStorage\.removeItem\(key\)/);

@@ -115,7 +115,8 @@ export function encodeRichArticle(document: unknown, allowEmpty = false): string
 /** Project Tiptap's schema-shaped output into the smaller persisted article schema. */
 export function encodeEditorRichArticle(value: unknown, allowEmpty = false): string {
   const projectNode = (input: unknown, depth = 0): RichArticleNode | null => {
-    if (!input || typeof input !== "object" || Array.isArray(input) || depth > RICH_ARTICLE_DEPTH_LIMIT) return null;
+    if (depth > RICH_ARTICLE_DEPTH_LIMIT) throw new Error("Article formatting is nested too deeply");
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
     const node = input as Record<string, unknown>;
     if (node.type === "text" && typeof node.text === "string") {
       const marks: RichArticleMark[] = [];

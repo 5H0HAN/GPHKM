@@ -45,3 +45,9 @@ test("editor output keeps heading one and strips extension-only or unsafe pasted
   assert.match(renderRichArticleHtml(encoded), /<h1>Skills<\/h1>/);
   assert.equal(richArticleHasText('{"type":"doc","content":[{"type":"wat"}]}'), false);
 });
+
+test("editor output rejects deeply nested formatting instead of saving a truncated document", () => {
+  let nested = { type: "paragraph", content: [{ type: "text", text: "Keep this text" }] };
+  for (let level = 0; level < 14; level += 1) nested = { type: "bulletList", content: [{ type: "listItem", content: [nested] }] };
+  assert.throws(() => encodeEditorRichArticle({ type: "doc", content: [nested] }, true), /nested too deeply/);
+});

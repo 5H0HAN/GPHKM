@@ -26,6 +26,13 @@ type SessionCartDraft = { listingRevision: number; baseVersion: number; baseGene
 const emptyDraft = (): ItemDraft => ({ targetUrl: "", anchorText: "", instructions: "", articleText: "", writingBrief: "", useWriting: false });
 const cartDraftStorageKey = (organizationId: string, listingId: string) => `gphkm:customer-cart-draft:${organizationId}:${listingId}`;
 const cartStepStorageKey = (organizationId: string) => `gphkm:customer-cart-step:${organizationId}`;
+function validateRecoverableDraft(value: unknown): ItemDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid local cart recovery");
+  const input = value as Record<string, unknown>;
+  const targetUrl = input.targetUrl ?? "";
+  if (typeof targetUrl !== "string" || targetUrl.length > 2048 || /[\u0000-\u001f\u007f]/.test(targetUrl)) throw new Error("Invalid local cart recovery");
+  return { ...validateCustomerCartDraft({ ...input, targetUrl: "" }), targetUrl };
+}
 function readSessionCartDraft(organizationId: string, listingId: string): SessionCartDraft | null {
   try {
     const value = sessionStorage.getItem(cartDraftStorageKey(organizationId, listingId));
@@ -37,9 +44,9 @@ function readSessionCartDraft(organizationId: string, listingId: string): Sessio
       listingRevision: Number.isSafeInteger(parsed.listingRevision) && Number(parsed.listingRevision) > 0 ? Number(parsed.listingRevision) : 0,
       baseVersion: Number(parsed.baseVersion),
       baseGenerationId: parsed.baseGenerationId ?? null,
-      baseDraft: validateCustomerCartDraft(parsed.baseDraft),
-      ...(parsed.inFlightDraft ? { inFlightDraft: validateCustomerCartDraft(parsed.inFlightDraft) } : {}),
-      draft: validateCustomerCartDraft(parsed.draft),
+      baseDraft: validateRecoverableDraft(parsed.baseDraft),
+      ...(parsed.inFlightDraft ? { inFlightDraft: validateRecoverableDraft(parsed.inFlightDraft) } : {}),
+      draft: validateRecoverableDraft(parsed.draft),
     };
   } catch { return null; }
 }
@@ -406,6 +413,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       if (timer) clearTimeout(timer);
       cartTimersRef.current.delete(listingId);
       cartDirtyRef.current.delete(listingId);
+      recoveryConflictIdsRef.current.delete(listingId);
+      setRecoveryConflictIds((current) => current.filter((id) => id !== listingId));
       const pendingSave = cartSavingRef.current.get(listingId);
 
       void Promise.resolve(pendingSave).catch(() => undefined).then(() => {
@@ -597,6 +606,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       };
       await sendCartAction({ action: "remove", listingId, ...token });
       clearSessionCartDraft(organizationId, listingId);
+      recoveryConflictIdsRef.current.delete(listingId);
       cartDirtyRef.current.delete(listingId);
       cartVersionsRef.current = Object.fromEntries(Object.entries(cartVersionsRef.current).filter(([id]) => id !== listingId));
       delete cartPersistedDraftsRef.current[listingId];
@@ -641,6 +651,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       for (const listingId of Object.keys(selectedRef.current)) clearSessionCartDraft(organizationId, listingId);
       cartPersistedDraftsRef.current = {};
       setInvalidArticleIds(new Set());
+      recoveryConflictIdsRef.current.clear();
       setRecoveryConflictIds([]);
       try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
       cartVersionsRef.current = {};
