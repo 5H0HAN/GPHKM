@@ -529,6 +529,12 @@
   transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
+.walletHistoryItem { align-items: center; }
+.walletTopupActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.walletTopupActions .panelAction { min-height: 40px; margin-top: 0; padding-inline: 12px; font: inherit; background: transparent; cursor: pointer; }
+.walletTopupActions .panelAction:disabled { opacity: .6; cursor: wait; }
+.walletTopupActions span[role="status"] { flex-basis: 100%; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+
 .profileNameForm { display: grid; gap: 8px; margin-top: 18px; color: var(--text-secondary); font-size: 12px; }
 .profileNameFields { display: flex; gap: 8px; }
 .profileNameFields input {
@@ -1307,6 +1313,8 @@
   .subtitle { font-size:16px; }
   .summaryCard { padding:16px; }
   .homePanel { padding:18px; }
+  .walletHistoryItem { flex-wrap:wrap; align-items:flex-start; }
+  .walletTopupActions { flex-basis:100%; }
 }
 @media (max-width:480px) {
   .main { padding-inline:14px; }

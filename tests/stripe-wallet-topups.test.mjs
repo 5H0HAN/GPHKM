@@ -91,8 +91,8 @@ test("recharge UI hides the payment form when server configuration or live launc
   const page = await readFile(new URL("../src/app/customer/wallet/recharge/page.tsx", import.meta.url), "utf8");
   const checkout = await readFile(new URL("../src/app/customer/wallet/recharge/topup-checkout.tsx", import.meta.url), "utf8");
   assert.match(page, /isStripeWalletCheckoutAvailable\(\)/);
-  assert.match(checkout, /if \(!checkoutAvailable\) return <p/);
-  assert.match(checkout, /role="status" aria-live="polite" aria-atomic="true" className=\{customerStyles\.panelText\}>Payment confirmation is being checked/);
+  assert.match(checkout, /!checkoutAvailable \? <p/);
+  assert.match(checkout, /Payment was submitted\. Stripe is verifying it/);
 });
 
 test("an existing open top-up is reported as a conflict and stops the customer retry loop", async () => {
@@ -102,8 +102,8 @@ test("an existing open top-up is reported as a conflict and stops the customer r
   assert.match(route, /code: "TOPUP_ALREADY_IN_PROGRESS"/);
   assert.match(route, /status === 409/);
   assert.match(checkout, /body\.code === "TOPUP_ALREADY_IN_PROGRESS"/);
-  assert.match(checkout, /setBlockedByExistingAttempt\(true\)/);
-  assert.match(checkout, /Review wallet activity/);
+  assert.match(checkout, /router\.refresh\(\)/);
+  assert.match(checkout, /Check wallet activity or contact support/);
 });
 
 test("recharge returns to the authorized payment organization and describes the current access policy", async () => {
@@ -120,7 +120,9 @@ test("recharge returns to the authorized payment organization and describes the 
   assert.match(topups, /return_url: stripeWalletReturnUrl\(attempt\.organizationId\)/);
   assert.match(topups, /ui_mode: "elements"/);
   assert.doesNotMatch(topups, /ui_mode: "custom"/);
-  assert.match(page, /typeof params\.session_id === "string" && requestedOrganizationId === organizationId/);
+  assert.match(page, /getOpenCustomerStripeTopUp/);
+  assert.doesNotMatch(page, /params\.session_id/);
+  assert.match(topups, /inspectWalletCheckoutSession/);
   assert.match(checkout, /await result\.checkout\.confirm\(\)/);
   assert.match(checkout, /ContactDetailsElement/);
   assert.match(checkout, /meets the current minimum grants marketplace access for the current policy term/);

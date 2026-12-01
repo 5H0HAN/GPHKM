@@ -18,6 +18,7 @@
     "db:check-content-race:local": "node --env-file=.env scripts/check-content-handoff-race-local.ts",
     "db:check-supplier-failure-migration:local": "node --env-file=.env scripts/check-supplier-failure-migration-local.ts",
     "db:check-supplier-recovery:local": "node --env-file=.env scripts/check-supplier-recovery-local.ts",
+    "db:check-wallet-topup-recovery:local": "node --env-file=.env scripts/check-wallet-topup-recovery-local.ts",
     "db:check-recipient-reconsent:local": "node --env-file=.env scripts/check-recipient-reconsent-local.ts",
     "db:check-staff-auth:local": "NODE_ENV=development GPHKM_LOCAL_MFA_DISABLED=true node --env-file=.env scripts/check-staff-auth-local.ts",
     "db:check-staff-mfa:local": "NODE_ENV=development GPHKM_LOCAL_MFA_DISABLED=false node --conditions=react-server --env-file=.env --import tsx scripts/check-staff-mfa-local.mts",
