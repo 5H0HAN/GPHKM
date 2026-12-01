@@ -1905,7 +1905,7 @@ try {
   phase = "creating synthetic fulfillment financial snapshot";
   await migration.query(
     `insert into order_item_financial (order_item_id, commercial_source, supplier_id, fulfillment_supplier_id)
-     values ($1, 'PLATFORM_OWNED', null, $2), ($3, 'PLATFORM_OWNED', null, $2), ($4, 'PLATFORM_OWNED', null, null)`,
+     values ($1, 'PLATFORM_OWNED', null, $2), ($3, 'SUPPLIER_SOURCED', $2, $2), ($4, 'PLATFORM_OWNED', null, null)`,
     [orderItemFixture, supplierFixture, orderItemFixtureTwo, cancellationItem],
   );
   await migration.query("update order_item_fulfillment_supplier set supplier_id = $2 where order_item_id = $1", [orderItemFixtureTwo, supplierOtherFixture]);
@@ -1925,6 +1925,10 @@ try {
     [orderItemFixture],
   );
   assert.equal(unassignedAdminUpdate.rowCount, 0, "an unassigned Admin cannot update another Admin's fulfillment item");
+  const unassignedPartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixture],
+  );
+  assert.equal(unassignedPartyDetails.rowCount, 0, "an unassigned Admin cannot read customer or supplier identity through the limited fulfillment projection");
   await expectWriteDenied(migration, "direct reassignment by an assigned Admin", () => migration.query(
     "update order_item_fulfillment set assigned_admin_id = $2 where order_item_id = $1",
     [orderItemFixture, adminB],
@@ -1934,6 +1938,41 @@ try {
     [orderItemFixture, adminB],
   );
   assert.equal(assignment.rows[0]?.order_item_id, orderItemFixture, "an active Admin may use the dedicated assignment command");
+  const platformPartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixture],
+  );
+  assert.deepEqual(platformPartyDetails.rows[0], {
+    customer_name: "RLS Fixture Owner A", customer_email: `rls-owner-a-${suffix}@example.invalid`,
+    commercial_source: "PLATFORM_OWNED", source_supplier_name: null,
+    source_supplier_contact_name: null, source_supplier_email: null,
+  }, "assigned Admin sees only the order actor identity and frozen Platform Listed source, not its separate fulfillment supplier");
+  assert.equal(Object.hasOwn(platformPartyDetails.rows[0] ?? {}, "source_cost_minor"), false,
+    "the party projection does not expose source costs");
+  await migration.query("select public.gphkm_assign_fulfillment_item($1, $2)", [orderItemFixtureTwo, adminB]);
+  const supplierPartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixtureTwo],
+  );
+  assert.deepEqual(supplierPartyDetails.rows[0], {
+    customer_name: "RLS Fixture Owner B", customer_email: `rls-owner-b-${suffix}@example.invalid`,
+    commercial_source: "SUPPLIER_SOURCED", source_supplier_name: "RLS Fixture Supplier",
+    source_supplier_contact_name: "Original supplier contact", source_supplier_email: "old-supplier@example.invalid",
+  }, "assigned Admin sees the source supplier details frozen to the supplier-sourced order item");
+  await migration.query("select set_config('app.user_id', $1, true)", [adminA]);
+  const reassignedPartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixture],
+  );
+  assert.equal(reassignedPartyDetails.rowCount, 0, "the previous Admin loses party-detail access immediately after assignment changes");
+  await migration.query("select set_config('app.user_id', $1, true)", [financeA]);
+  const financePartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixture],
+  );
+  assert.equal(financePartyDetails.rowCount, 0, "Finance cannot read fulfillment customer or supplier identity through the function");
+  await migration.query("select set_config('app.user_id', $1, true)", [superAdminA]);
+  const superAdminPartyDetails = await migration.query(
+    "select * from public.gphkm_staff_fulfillment_party_details($1)", [orderItemFixture],
+  );
+  assert.equal(superAdminPartyDetails.rowCount, 1, "Super Admin retains broad fulfillment party-detail access");
+  await migration.query("select set_config('app.user_id', $1, true)", [adminB]);
   await migration.query("select set_config('app.user_id', $1, true)", [superAdminA]);
   await expectCheckConstraint(migration, "deactivation with active assigned fulfillment work", () => migration.query(
     "select public.gphkm_deactivate_staff($1, 'RLS_TEST')", [adminB],

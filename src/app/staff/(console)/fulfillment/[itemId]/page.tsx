@@ -151,6 +151,20 @@ export default async function FulfillmentItemPage({ params, searchParams }: { pa
       </section>
       <aside className={styles.sideColumn}>
         <section className={styles.panel}>
+          <h2>Order parties</h2>
+          <dl className={styles.facts}>
+            <div><dt>Customer</dt><dd>{result.partyDetails.customer.name ?? "Name unavailable"}</dd></div>
+            <div><dt>Customer email</dt><dd className={styles.break}>{result.partyDetails.customer.email ?? "Email unavailable"}</dd></div>
+            <div><dt>Listing source</dt><dd>{result.partyDetails.source.label}</dd></div>
+            {result.partyDetails.source.supplier && <>
+              <div><dt>Source supplier</dt><dd>{result.partyDetails.source.supplier.name ?? "Supplier details unavailable"}</dd></div>
+              <div><dt>Source supplier contact</dt><dd>{result.partyDetails.source.supplier.contactName ?? "No primary contact"}</dd></div>
+              <div><dt>Source supplier email</dt><dd className={styles.break}>{result.partyDetails.source.supplier.email ?? "No primary email"}</dd></div>
+            </>}
+          </dl>
+          {result.partyDetails.source.supplier && <p className={styles.help}>The source classification and supplier assignment are from the order snapshot; this supplier profile shows its current primary contact. The fulfillment contact below reflects the current route.</p>}
+        </section>
+        <section className={styles.panel}>
           <h2>Fulfillment contact</h2>
           {result.supplier ? <dl className={styles.facts}><div><dt>Contact</dt><dd>{result.supplier.contactName ?? result.supplier.name}</dd></div><div><dt>Email</dt><dd>{result.supplier.email ?? "No primary email"}</dd></div></dl> : <p>No external fulfillment contact is assigned.</p>}
           <p className={styles.help}>Contact details are private staff information. This page does not send an email.</p>
