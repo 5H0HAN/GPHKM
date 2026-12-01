@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { canApplyCartHydration, resolveCatalogStep } from "../src/modules/orders/catalog-navigation.ts";
 
 test("catalog filters and pagination preserve native link navigation", async () => {
   const source = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
@@ -50,6 +51,45 @@ test("customer ordering separates listing selection, item details, and final rev
   assert.match(source, /shareWithPublicationPartner: true/);
   assert.match(source, /idempotencyKey: idempotencyKeyRef\.current/);
   assert.match(page, /filterProps=\{/);
+});
+
+test("marketplace navigation opens listings while the floating cart explicitly opens saved order details", async () => {
+  const catalog = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("../src/app/customer/catalog/page.tsx", import.meta.url), "utf8");
+  const nav = await readFile(new URL("../src/app/customer/workspace-nav.tsx", import.meta.url), "utf8");
+  const cart = await readFile(new URL("../src/app/customer/customer-cart-button.tsx", import.meta.url), "utf8");
+  const home = await readFile(new URL("../src/app/customer/page.tsx", import.meta.url), "utf8");
+  const orders = await readFile(new URL("../src/app/customer/orders/orders-view.tsx", import.meta.url), "utf8");
+
+  assert.match(nav, /item\.href === "\/customer\/catalog" \? "&view=marketplace"/);
+  assert.match(home, /customer\/catalog\?organizationId=\$\{encodeURIComponent\(organization\.id\)\}&view=marketplace/);
+  assert.match(orders, /customer\/catalog\?organizationId=\$\{encodeURIComponent\(organizationId\)\}&view=marketplace/);
+  assert.match(page, /params\.view[\s\S]*viewIntent === "marketplace" \|\| viewIntent === "details"/);
+  assert.match(catalog, /resolveCatalogStep\(\{ viewIntent, cartLoaded, selectedCount, savedStep/);
+  assert.match(catalog, /resolveCatalogStep\(\{\s*viewIntent: null,\s*cartLoaded: true/);
+  assert.match(catalog, /cartLoadedRef\.current && !canApplyCartHydration\(hydrationRevision, cartDraftRevisionRef\.current\)/);
+  assert.match(catalog, /cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /async function removeSelected\(listingId: string\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /async function clearCart\(\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /if \(nextStep === "browse"\) \{\s*if \(!hasPendingOffPageDraft\)/);
+  assert.match(catalog, /params\.set\("view", "marketplace"\)/);
+  assert.match(catalog, /sessionStorage\.setItem\(cartStepStorageKey\(organizationId\), nextStep\)/);
+  assert.match(catalog, /url\.searchParams\.delete\("view"\)/);
+  assert.match(cart, /href=\{`\/customer\/catalog\?organizationId=\$\{encodeURIComponent\(organizationId\)\}&view=\$\{isMarketplace \? "marketplace" : "details"\}`\}/);
+  assert.match(cart, /isMarketplace \? "View marketplace" : "Edit order details"/);
+});
+
+test("catalog navigation intent resolves against cart loading and each organization's saved step", () => {
+  assert.equal(resolveCatalogStep({ viewIntent: "marketplace", cartLoaded: true, selectedCount: 2, savedStep: "details" }), "browse");
+  assert.equal(resolveCatalogStep({ viewIntent: "details", cartLoaded: true, selectedCount: 2, savedStep: "browse" }), "details");
+  assert.equal(resolveCatalogStep({ viewIntent: "details", cartLoaded: true, selectedCount: 0, savedStep: "details" }), "browse");
+  assert.equal(resolveCatalogStep({ viewIntent: null, cartLoaded: true, selectedCount: 2, savedStep: "review" }), "review");
+  assert.equal(resolveCatalogStep({ viewIntent: null, cartLoaded: false, selectedCount: 0, savedStep: "browse", fallbackStep: "details" }), "details");
+});
+
+test("cart hydration cannot overwrite a newer local edit", () => {
+  assert.equal(canApplyCartHydration(4, 4), true);
+  assert.equal(canApplyCartHydration(4, 5), false);
 });
 
 test("changed off-page selections reload through the customer projection and require fresh review", async () => {
