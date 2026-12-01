@@ -611,6 +611,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
 
   async function removeSelected(listingId: string) {
     if (cartBusy || !cartLoaded) return;
+    cartDraftRevisionRef.current += 1;
     idempotencyKeyRef.current = "";
     setError("");
     setCartBusy(true);
@@ -662,6 +663,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
 
   async function clearCart() {
     if (cartBusy || !cartLoaded) return;
+    cartDraftRevisionRef.current += 1;
     setCartBusy(true);
     for (const timer of cartTimersRef.current.values()) clearTimeout(timer);
     cartTimersRef.current.clear();

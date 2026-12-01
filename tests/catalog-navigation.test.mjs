@@ -69,6 +69,8 @@ test("marketplace navigation opens listings while the floating cart explicitly o
   assert.match(catalog, /resolveCatalogStep\(\{\s*viewIntent: null,\s*cartLoaded: true/);
   assert.match(catalog, /cartLoadedRef\.current && !canApplyCartHydration\(hydrationRevision, cartDraftRevisionRef\.current\)/);
   assert.match(catalog, /cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /async function removeSelected\(listingId: string\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
+  assert.match(catalog, /async function clearCart\(\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
   assert.match(catalog, /if \(nextStep === "browse"\) \{\s*if \(!hasPendingOffPageDraft\)/);
   assert.match(catalog, /params\.set\("view", "marketplace"\)/);
   assert.match(catalog, /sessionStorage\.setItem\(cartStepStorageKey\(organizationId\), nextStep\)/);
