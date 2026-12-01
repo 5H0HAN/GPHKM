@@ -62,7 +62,7 @@ The v1 staff model uses three bundles: Admin, Finance, and Super Admin. Each ord
 | Refresh Stripe payout facts and record an append-only bank-statement comparison | No | Yes | Yes |
 | Approve policy-based pre-handoff item cancellation/refund | Yes, assigned item only | No | Yes |
 | Approve post-handoff exception refund or policy override | No | Yes, after Support case/evidence review | Yes, after Support case/evidence review |
-| Change global minimum/duration access policy | No | No | Yes, audited |
+| Change global marketplace access enforcement, minimum, and duration | No | No | Yes, audited |
 | Export internal supplier/performance JSON reports | No | No | Yes |
 | Manage staff permissions and activate another verified staff member | No | No | Yes, audited |
 | Reset another staff member's password | No | No | No; staff use email reset |

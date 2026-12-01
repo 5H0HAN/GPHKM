@@ -41,12 +41,12 @@
 
 ## 3. Marketplace access and URL confidentiality
 
-- Compute the 15-day organization trial and paid access grants from server timestamps.
+- Compute the 15-day organization trial and paid access grants from server timestamps. A version-checked, audited Super Admin switch may disable the global browse gate; keep verified identity, active organization membership, tenant scoping, and live-listing visibility checks in force in either mode.
 - Keep raw grant intervals behind Owner-only wallet history; Members receive only a tenant-checked active-access decision for catalog and checkout.
-- Grant access only from verified, settled wallet credits meeting the $50 policy. Link each grant uniquely to its funding credit and policy version.
+- While enforcement is enabled, grant access only from verified, settled wallet credits meeting the saved minimum. Link each grant uniquely to its funding credit and policy version. While enforcement is disabled, top-ups still credit the wallet but must not create grants that could become active after re-enabling.
 - Access is independent of wallet balance. Dispute/reversal affects only the linked grant; preserve other grant intervals.
 - Check entitlement before returning catalog rows, URL, counts, search results, page metadata, hydration/prefetch data, exports, or analytics payloads.
-- A public-listing flag bypasses URL concealment only while browsing is allowed. It never bypasses sign-in or the post-trial access gate.
+- A public-listing flag bypasses URL concealment only while browsing is allowed. It never bypasses verified sign-in or active organization membership. When global enforcement is disabled, return URLs only through the authenticated, tenant-scoped live-listing projection.
 - Do not deliver protected data behind a blur or rely on client-side route checks. An expired-access screen may use only generic, non-interactive placeholder shapes behind a blur; never render inaccessible listings or hidden URLs. Prevent shared caching of organization-specific catalog responses.
 
 ## 4. Wallet, payment, and idempotency

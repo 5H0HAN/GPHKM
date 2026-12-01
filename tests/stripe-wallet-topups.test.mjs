@@ -125,7 +125,8 @@ test("recharge returns to the authorized payment organization and describes the 
   assert.match(topups, /inspectWalletCheckoutSession/);
   assert.match(checkout, /await result\.checkout\.confirm\(\)/);
   assert.match(checkout, /ContactDetailsElement/);
-  assert.match(checkout, /meets the current minimum grants marketplace access for the current policy term/);
+  assert.match(checkout, /When browsing access enforcement is enabled, a settled top-up at or above the minimum creates an access grant/);
+  assert.match(checkout, /If enforcement is disabled when your top-up settles, it credits your wallet but does not create a grant/);
   assert.doesNotMatch(checkout, /six.month|at least[^<]*50/i);
 });
 

@@ -47,3 +47,4 @@ ADRs capture material choices and their consequences. Product behavior details r
 - [ADR-0043: Assignment-scoped customer and source details on fulfillment](ADR-0043-assigned-fulfillment-party-details.md)
 - [ADR-0044: Evidence-backed reconciliation of unknown supplier sends](ADR-0044-evidence-backed-unknown-supplier-send-failure.md)
 - [ADR-0045: Owner recovery for pending Stripe wallet top-ups](ADR-0045-owner-recovery-for-pending-wallet-topups.md)
+- [ADR-0046: Audited global marketplace access-policy bypass](ADR-0046-audited-marketplace-access-policy-bypass.md)
