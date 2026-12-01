@@ -19,7 +19,7 @@ export function AccessPolicyForm({ policy }: { policy: { enabled: boolean; minim
   return (
     <section className={styles.panel} aria-labelledby="change-policy">
       <h2 id="change-policy">Set future grant policy</h2>
-      <p>One settled wallet recharge at or above the minimum creates a separate grant. Wallet spending does not shorten access.</p>
+      <p>When enforcement is enabled, a settled recharge at or above the minimum creates a separate grant. If enforcement is disabled when a recharge settles, it credits the wallet without creating a grant; it will not grant access later if enforcement is re-enabled. Wallet spending does not shorten existing grants.</p>
       <form action={updateAccessPolicyAction} className={styles.form}>
         <input type="hidden" name="version" value={policy.version} />
         <label className={styles.toggle}>
@@ -37,7 +37,7 @@ export function AccessPolicyForm({ policy }: { policy: { enabled: boolean; minim
         <p className={styles.modeHelp}>
           {disabled
             ? "When disabled, verified customer members can browse live listing links without a trial or qualifying top-up. Wallet top-ups still credit the wallet, but do not create access grants. Saved grant settings are retained."
-            : "When enabled, customers need an active trial or access grant to browse live listings and see their links."}
+            : "When enabled, an active trial or access grant is required to browse live listings. A trial alone does not reveal a concealed URL: customers see it only when the listing allows URL visibility without recharge or the organization has an active access grant."}
         </p>
         <label>Minimum recharge (USD)<input name="minimumUsd" type="number" min="0.01" step="0.01" defaultValue={formatUsdMinorUnits(BigInt(policy.minimumMinor))} required={!disabled} disabled={disabled} /></label>
         <label>Access duration<select name="duration" defaultValue={policy.duration} required={!disabled} disabled={disabled}>

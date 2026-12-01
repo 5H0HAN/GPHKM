@@ -60,3 +60,13 @@ test("disabled access policy remains tenant and member scoped and does not creat
   assert.match(migration, /IF NOT policy_enabled THEN RETURN NULL/);
   assert.match(migration, /CREATE TRIGGER access_grant_require_enabled_policy[\s\S]*BEFORE INSERT ON public\.access_grant/);
 });
+
+test("policy help and recharge disclosure match bypass settlement behavior", async () => {
+  const form = await readFile(new URL("../src/app/staff/(console)/access-policy/access-policy-form.tsx", import.meta.url), "utf8");
+  const page = await readFile(new URL("../src/app/staff/(console)/access-policy/page.tsx", import.meta.url), "utf8");
+  const checkout = await readFile(new URL("../src/app/customer/wallet/recharge/topup-checkout.tsx", import.meta.url), "utf8");
+  assert.match(form, /disabled when a recharge settles, it credits the wallet without creating a grant/);
+  assert.match(form, /A trial alone does not reveal a concealed URL/);
+  assert.match(page, /AccessPolicyForm key=\{policy\.version\}/);
+  assert.match(checkout, /If enforcement is disabled when your top-up settles, it credits your wallet but does not create a grant/);
+});

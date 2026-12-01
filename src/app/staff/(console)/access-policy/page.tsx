@@ -27,6 +27,6 @@ export default async function AccessPolicyPage({ searchParams }: { searchParams:
         <div><dt>Policy version</dt><dd>{policy.version}</dd></div>
         <div><dt>Last updated</dt><dd>{new Date(policy.updatedAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC</dd></div></dl>
     </section>
-    <AccessPolicyForm policy={policy} />
+    <AccessPolicyForm key={policy.version} policy={policy} />
   </>;
 }
