@@ -58,7 +58,7 @@ function validateNode(value: unknown, state: { count: number; text: number }, de
   const isOrderedList = type === "orderedList";
   const allowedNodeKeys = isHeading || isOrderedList ? ["type", "attrs", "content"] : isLeaf ? ["type"] : ["type", "content"];
   if (!exactKeys(node, allowedNodeKeys)) throw new Error("Invalid article formatting");
-  if (isHeading && (!node.attrs || typeof node.attrs !== "object" || Array.isArray(node.attrs) || !exactKeys(node.attrs as Record<string, unknown>, ["level"]) || ![2, 3].includes((node.attrs as Record<string, unknown>).level as number))) throw new Error("Invalid heading level");
+  if (isHeading && (!node.attrs || typeof node.attrs !== "object" || Array.isArray(node.attrs) || !exactKeys(node.attrs as Record<string, unknown>, ["level"]) || ![1, 2, 3].includes((node.attrs as Record<string, unknown>).level as number))) throw new Error("Invalid heading level");
   if (isOrderedList && (!node.attrs || typeof node.attrs !== "object" || Array.isArray(node.attrs) || !exactKeys(node.attrs as Record<string, unknown>, ["start", "type"]) || !Number.isSafeInteger((node.attrs as Record<string, unknown>).start) || Number((node.attrs as Record<string, unknown>).start) < 1 || Number((node.attrs as Record<string, unknown>).start) > 10_000 || ![null, "1", "a", "A", "i", "I"].includes((node.attrs as Record<string, unknown>).type as string | null))) throw new Error("Invalid ordered list");
   if (isLeaf) return { type };
   const rawContent = node.content ?? (type === "paragraph" || type === "heading" ? [] : undefined);
@@ -112,6 +112,46 @@ export function encodeRichArticle(document: unknown, allowEmpty = false): string
   return JSON.stringify(validateRichArticleDocument(document, allowEmpty));
 }
 
+/** Project Tiptap's schema-shaped output into the smaller persisted article schema. */
+export function encodeEditorRichArticle(value: unknown, allowEmpty = false): string {
+  const projectNode = (input: unknown, depth = 0): RichArticleNode | null => {
+    if (depth > RICH_ARTICLE_DEPTH_LIMIT) throw new Error("Article formatting is nested too deeply");
+    if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+    const node = input as Record<string, unknown>;
+    if (node.type === "text" && typeof node.text === "string") {
+      const marks: RichArticleMark[] = [];
+      if (Array.isArray(node.marks)) for (const raw of node.marks) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const mark = raw as Record<string, unknown>;
+        if (["bold", "italic", "underline", "strike"].includes(String(mark.type))) marks.push({ type: mark.type as "bold" | "italic" | "underline" | "strike" });
+        else if (mark.type === "link" && mark.attrs && typeof mark.attrs === "object" && !Array.isArray(mark.attrs)) {
+          const href = (mark.attrs as Record<string, unknown>).href;
+          if (isSafeArticleUrl(href)) marks.push({ type: "link", attrs: { href } });
+        }
+      }
+      return { type: "text", text: node.text, ...(marks.length ? { marks: marks.slice(0, 5) } : {}) };
+    }
+    if (["hardBreak"].includes(String(node.type))) return { type: "hardBreak" };
+    const containers = new Set(["doc", "paragraph", "heading", "bulletList", "orderedList", "listItem", "blockquote"]);
+    if (!containers.has(String(node.type)) || !Array.isArray(node.content)) return null;
+    const type = String(node.type);
+    const content = node.content.map((child) => projectNode(child, depth + 1)).filter((child): child is RichArticleNode => child !== null);
+    if (type === "heading") {
+      const level = (node.attrs as Record<string, unknown> | undefined)?.level;
+      return { type, attrs: { level: [1, 2, 3].includes(Number(level)) ? Number(level) : 3 }, content };
+    }
+    if (type === "orderedList") {
+      const attrs = node.attrs as Record<string, unknown> | undefined;
+      const startValue = Number(attrs?.start ?? 1);
+      const start = Number.isSafeInteger(startValue) && startValue > 0 && startValue <= 10_000 ? startValue : 1;
+      const listType = [null, "1", "a", "A", "i", "I"].includes(attrs?.type as string | null) ? attrs?.type as string | null : "1";
+      return { type, attrs: { start, type: listType }, content };
+    }
+    return { type, content };
+  };
+  return encodeRichArticle(projectNode(value), allowEmpty);
+}
+
 function legacyPlainTextDocument(value: string): RichArticleDocument {
   if (value.length > RICH_ARTICLE_TEXT_LIMIT || CONTROL.test(value)) throw new Error("Article is too long or contains unsupported characters");
   const paragraphs = value.replace(/\r\n?/g, "\n").split(/\n{2,}/).map((paragraph) => ({
@@ -156,6 +196,10 @@ export function richArticleHasText(value: string): boolean {
     const read = (nodes: RichArticleNode[]): string => nodes.map((node) => node.text ?? read(node.content ?? [])).join("");
     return read(doc.content).trim().length > 0;
   } catch {
+    try {
+      const decoded: unknown = JSON.parse(value);
+      if (decoded && typeof decoded === "object" && !Array.isArray(decoded) && (decoded as Record<string, unknown>).type === "doc") return false;
+    } catch { /* Existing plain-text articles may contain JSON-like prose. */ }
     return Boolean(value.trim());
   }
 }

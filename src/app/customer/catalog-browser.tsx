@@ -9,6 +9,7 @@ import { CUSTOMER_CONTENT_POLICY } from "@/modules/orders/content-policy";
 import { RichArticleEditor } from "@/components/rich-article-editor";
 import { RichArticleView } from "@/components/rich-article-view";
 import { normalizeRichArticle, richArticleHasText } from "@/modules/orders/rich-article";
+import { validateCustomerCartDraft } from "@/modules/orders/cart";
 
 type ItemDraft = {
   targetUrl: string;
@@ -20,8 +21,83 @@ type ItemDraft = {
 };
 type SelectedItem = { listing?: CustomerListing; listingRevision: number; version: number; generationId: string | null; draft: ItemDraft; unavailable?: boolean };
 type SelectedItems = Record<string, SelectedItem>;
+type SessionCartDraft = { listingRevision: number; baseVersion: number; baseGenerationId: string | null; baseDraft: ItemDraft; inFlightDraft?: ItemDraft; draft: ItemDraft };
 
 const emptyDraft = (): ItemDraft => ({ targetUrl: "", anchorText: "", instructions: "", articleText: "", writingBrief: "", useWriting: false });
+const cartDraftStorageKey = (organizationId: string, listingId: string) => `gphkm:customer-cart-draft:${organizationId}:${listingId}`;
+const cartStepStorageKey = (organizationId: string) => `gphkm:customer-cart-step:${organizationId}`;
+function validateRecoverableDraft(value: unknown): ItemDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid local cart recovery");
+  const input = value as Record<string, unknown>;
+  const targetUrl = input.targetUrl ?? "";
+  if (typeof targetUrl !== "string" || targetUrl.length > 2048 || /[\u0000-\u001f\u007f]/.test(targetUrl)) throw new Error("Invalid local cart recovery");
+  return { ...validateCustomerCartDraft({ ...input, targetUrl: "" }), targetUrl };
+}
+function readSessionCartDraft(organizationId: string, listingId: string): SessionCartDraft | null {
+  try {
+    const value = sessionStorage.getItem(cartDraftStorageKey(organizationId, listingId));
+    if (!value) return null;
+    const parsed = JSON.parse(value) as Partial<SessionCartDraft>;
+    if (!Number.isSafeInteger(parsed.baseVersion) || Number(parsed.baseVersion) < 0 ||
+      (parsed.baseGenerationId !== null && typeof parsed.baseGenerationId !== "string")) return null;
+    return {
+      listingRevision: Number.isSafeInteger(parsed.listingRevision) && Number(parsed.listingRevision) > 0 ? Number(parsed.listingRevision) : 0,
+      baseVersion: Number(parsed.baseVersion),
+      baseGenerationId: parsed.baseGenerationId ?? null,
+      baseDraft: validateRecoverableDraft(parsed.baseDraft),
+      ...(parsed.inFlightDraft ? { inFlightDraft: validateRecoverableDraft(parsed.inFlightDraft) } : {}),
+      draft: validateRecoverableDraft(parsed.draft),
+    };
+  } catch { return null; }
+}
+function readUnconfirmedSessionCartDrafts(organizationId: string, listings: CustomerListing[]): Array<{ listing: CustomerListing; saved: SessionCartDraft }> {
+  try {
+    const prefix = `gphkm:customer-cart-draft:${organizationId}:`;
+    const byId = new Map(listings.map((listing) => [listing.id, listing]));
+    const recovered: Array<{ listing: CustomerListing; saved: SessionCartDraft }> = [];
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index);
+      if (!key?.startsWith(prefix)) continue;
+      const listing = byId.get(key.slice(prefix.length));
+      if (!listing) continue;
+      const saved = readSessionCartDraft(organizationId, listing.id);
+      if (saved?.baseVersion === 0 && saved.baseGenerationId === null) recovered.push({ listing, saved });
+    }
+    return recovered;
+  } catch { return []; }
+}
+function readSessionCartDraftListingIds(organizationId: string): string[] {
+  try {
+    const prefix = `gphkm:customer-cart-draft:${organizationId}:`;
+    const ids: string[] = [];
+    for (let index = 0; index < sessionStorage.length; index += 1) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(prefix)) ids.push(key.slice(prefix.length));
+    }
+    return ids;
+  } catch { return []; }
+}
+function writeSessionCartDraft(organizationId: string, listingId: string, listingRevision: number, draft: ItemDraft, version: number, generationId: string | null, baseDraft: ItemDraft, inFlightDraft?: ItemDraft) {
+  try {
+    sessionStorage.setItem(cartDraftStorageKey(organizationId, listingId), JSON.stringify({ listingRevision, baseVersion: version, baseGenerationId: generationId, baseDraft, ...(inFlightDraft ? { inFlightDraft } : {}), draft } satisfies SessionCartDraft));
+  } catch { /* The server-backed autosave remains the durable source when browser storage is unavailable. */ }
+}
+function clearSessionCartDraft(organizationId: string, listingId: string) {
+  try { sessionStorage.removeItem(cartDraftStorageKey(organizationId, listingId)); } catch { /* Browser storage may be disabled. */ }
+}
+function clearSessionCartDraftsExcept(organizationId: string, retainedListingIds: Set<string>, knownListingIds: Set<string>) {
+  try {
+    const prefix = `gphkm:customer-cart-draft:${organizationId}:`;
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith(prefix)) {
+        const listingId = key.slice(prefix.length);
+        if (knownListingIds.has(listingId) && !retainedListingIds.has(listingId)) sessionStorage.removeItem(key);
+      }
+    }
+  } catch { /* Browser storage may be disabled. */ }
+}
+function sameCartDraft(left: ItemDraft, right: ItemDraft) { return JSON.stringify(left) === JSON.stringify(right); }
 const dollars = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 const linkTypeLabel: Record<CustomerListing["linkType"], string> = { DOFOLLOW: "DoFollow", NOFOLLOW: "NoFollow", SPONSORED: "Sponsored", UGC: "UGC" };
 const validityLabel: Record<CustomerListing["linkValidity"], string> = { PERMANENT: "Lifetime intent", FIVE_YEARS: "5 years", ONE_YEAR: "1 year", SIX_MONTHS: "6 months", THREE_MONTHS: "3 months" };
@@ -77,7 +153,10 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   const router = useRouter();
   const [stepForOrganization, setStepForOrganization] = useState<{ organizationId: string; step: "browse" | "details" | "review" }>({ organizationId, step: "browse" });
   const step = stepForOrganization.organizationId === organizationId ? stepForOrganization.step : "browse";
-  function setStep(nextStep: "browse" | "details" | "review") { setStepForOrganization({ organizationId, step: nextStep }); }
+  const setStep = useCallback((nextStep: "browse" | "details" | "review") => {
+    setStepForOrganization({ organizationId, step: nextStep });
+    try { sessionStorage.setItem(cartStepStorageKey(organizationId), nextStep); } catch { /* The server cart still preserves the placement details. */ }
+  }, [organizationId]);
   const [selectedForOrganization, setSelectedForOrganization] = useState<{ organizationId: string; items: SelectedItems }>({ organizationId, items: {} });
   const selected = useMemo(() => selectedForOrganization.organizationId === organizationId ? selectedForOrganization.items : {}, [organizationId, selectedForOrganization]);
   const setSelected = useCallback((action: SelectedItems | ((current: SelectedItems) => SelectedItems)) => {
@@ -95,6 +174,10 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   const setCartError = useCallback((message: string) => { setCartErrorState({ organizationId, message }); }, [organizationId]);
   const [cartSaveState, setCartSaveState] = useState<"saved" | "saving">("saved");
   const [cartBusy, setCartBusy] = useState(false);
+  const [invalidArticleIds, setInvalidArticleIds] = useState<Set<string>>(() => new Set());
+  const [recoveryConflictIds, setRecoveryConflictIds] = useState<string[]>([]);
+  const recoveryConflictIdsRef = useRef(new Set<string>());
+  const [sharedArticleValid, setSharedArticleValid] = useState(true);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [sharedDetails, setSharedDetails] = useState({ targetUrl: "", anchorText: "", instructions: "", articleText: "", writingBrief: "" });
   function updateSharedDetail(field: keyof typeof sharedDetails, value: string) {
@@ -114,12 +197,22 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   const selectedRef = useRef(selected);
   useLayoutEffect(() => { selectedRef.current = selected; }, [selected]);
   const cartVersionsRef = useRef<Record<string, { version: number; generationId: string | null }>>({});
+  const cartPersistedDraftsRef = useRef<Record<string, ItemDraft>>({});
   const cartTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const cartSavingRef = useRef(new Map<string, Promise<void>>());
+  const cartSavingDraftsRef = useRef(new Map<string, ItemDraft>());
   const cartDirtyRef = useRef(new Set<string>());
   const cartSaveErrorRef = useRef("");
   const flushCartItemRef = useRef<(listingId: string) => Promise<void>>(async () => undefined);
   const scheduleCartSaveRef = useRef<(listingId: string) => void>(() => undefined);
+  const preservePendingDrafts = useCallback(() => {
+    for (const listingId of new Set([...cartDirtyRef.current, ...cartSavingRef.current.keys()])) {
+      const item = selectedRef.current[listingId];
+      if (!item) continue;
+      const token = cartVersionsRef.current[listingId] ?? { version: item.version, generationId: item.generationId };
+      writeSessionCartDraft(organizationId, listingId, item.listingRevision, item.draft, token.version, token.generationId, cartPersistedDraftsRef.current[listingId] ?? item.draft, cartSavingDraftsRef.current.get(listingId));
+    }
+  }, [organizationId]);
   useEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
   useLayoutEffect(() => { if (confirmClearCart) clearCartCancelRef.current?.focus(); }, [confirmClearCart]);
   useEffect(() => { if (disclosuresOutdated) outdatedDisclosureRef.current?.focus(); }, [disclosuresOutdated]);
@@ -142,22 +235,76 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       }>; error?: string };
       if (!response.ok) throw new Error(result.error ?? "The shared cart could not be loaded.");
       if (!active || controller.signal.aborted) return;
-      const restored = Object.fromEntries((result.items ?? []).map((item) => [item.listingId, {
+      const recoveryConflicts: string[] = [];
+      const recovered = (result.items ?? []).map((item) => {
+        const saved = readSessionCartDraft(organizationId, item.listingId);
+        const serverDraft = validateCustomerCartDraft(item.draft);
+        let draft = serverDraft;
+        if (saved && sameCartDraft(saved.draft, serverDraft)) {
+          clearSessionCartDraft(organizationId, item.listingId);
+        } else if (saved) {
+          draft = saved.draft;
+          const sameGeneration = saved.baseGenerationId === item.generationId;
+          const canReplay = sameGeneration && (saved.baseVersion === item.version || sameCartDraft(saved.baseDraft, serverDraft) || Boolean(saved.inFlightDraft && sameCartDraft(saved.inFlightDraft, serverDraft)));
+          if (canReplay) cartDirtyRef.current.add(item.listingId);
+          else recoveryConflicts.push(item.listingId);
+        }
+        return { item, draft };
+      });
+      const restored: SelectedItems = Object.fromEntries(recovered.map(({ item, draft }) => [item.listingId, {
         listing: item.listing ?? undefined,
         listingRevision: item.listingRevision,
         version: item.version,
         generationId: item.generationId,
-        draft: item.draft,
+        draft,
         unavailable: !item.listing,
       }]));
+      const serverListingIds = new Set((result.items ?? []).map((item) => item.listingId));
+      const pageListingIds = new Set(listings.map((listing) => listing.id));
+      const unconfirmedRecoveryDrafts = readUnconfirmedSessionCartDrafts(organizationId, listings);
+      for (const { listing, saved } of unconfirmedRecoveryDrafts) {
+        if (serverListingIds.has(listing.id)) continue;
+        restored[listing.id] = { listing, listingRevision: saved.listingRevision, version: 0, generationId: null, draft: saved.draft };
+        cartVersionsRef.current[listing.id] = { version: 0, generationId: null };
+        cartPersistedDraftsRef.current[listing.id] = saved.baseDraft;
+        cartDirtyRef.current.add(listing.id);
+      }
       cartVersionsRef.current = Object.fromEntries((result.items ?? []).map((item) => [item.listingId, {
         version: item.version,
         generationId: item.generationId,
       }]));
+      cartPersistedDraftsRef.current = Object.fromEntries((result.items ?? []).map((item) => [item.listingId, validateCustomerCartDraft(item.draft)]));
+      for (const { listing, saved } of unconfirmedRecoveryDrafts) {
+        if (serverListingIds.has(listing.id)) continue;
+        cartVersionsRef.current[listing.id] = { version: saved.baseVersion, generationId: saved.baseGenerationId };
+        cartPersistedDraftsRef.current[listing.id] = saved.baseDraft;
+      }
       setSelected(restored);
-      setCartError("");
+      selectedRef.current = restored;
+      recoveryConflictIdsRef.current = new Set(recoveryConflicts);
+      setRecoveryConflictIds(recoveryConflicts);
+      const hasPendingOffPageDraft = readSessionCartDraftListingIds(organizationId).some((listingId) => !serverListingIds.has(listingId) && !pageListingIds.has(listingId));
+      clearSessionCartDraftsExcept(organizationId, new Set(Object.keys(restored)), pageListingIds);
+      const savedStep = (() => {
+        try { return sessionStorage.getItem(cartStepStorageKey(organizationId)); } catch { return null; }
+      })();
+      const nextStep = Object.keys(restored).length && (savedStep === "details" || savedStep === "review") ? savedStep : "browse";
+      setStepForOrganization({ organizationId, step: nextStep });
+      if (nextStep === "browse" && !hasPendingOffPageDraft) {
+        try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
+      }
+      if (recoveryConflicts.length) {
+        const message = "A placement changed in another tab. Your latest local edit is restored; review it and choose whether to save it over the shared version.";
+        cartSaveErrorRef.current = message;
+        setCartError(message);
+      } else {
+        setCartError("");
+        for (const listingId of cartDirtyRef.current) {
+          queueMicrotask(() => { void flushCartItemRef.current(listingId); });
+        }
+      }
       setCartLoadedOrganization(organizationId);
-      setCartSaveState("saved");
+      setCartSaveState(cartDirtyRef.current.size && !cartSaveErrorRef.current ? "saving" : "saved");
     }).catch((caught) => {
       if (!active || controller.signal.aborted) return;
       const message = caught instanceof Error ? caught.message : "The shared cart could not be loaded.";
@@ -165,7 +312,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       setCartError(message);
     });
     return () => { active = false; controller.abort(); };
-  }, [organizationId, setCartError, setSelected]);
+  }, [organizationId, listings, setCartError, setSelected, setStep]);
 
   function notifyCartUpdated() {
     window.dispatchEvent(new Event("gphkm:customer-cart-updated"));
@@ -173,6 +320,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
 
   function scheduleCartSave(listingId: string) {
     if (cartBusy) return;
+    if (recoveryConflictIdsRef.current.has(listingId)) return;
     cartDirtyRef.current.add(listingId);
     cartSaveErrorRef.current = "";
     setCartError("");
@@ -184,6 +332,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   }
 
   async function flushCartItem(listingId: string): Promise<void> {
+    if (recoveryConflictIdsRef.current.has(listingId)) return;
     const pending = cartSavingRef.current.get(listingId);
     if (pending) {
       await pending;
@@ -194,6 +343,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     const item = selectedRef.current[listingId];
     if (!item?.listing) return;
     const token = cartVersionsRef.current[listingId] ?? { version: item.version, generationId: item.generationId };
+    cartSavingDraftsRef.current.set(listingId, item.draft);
+    writeSessionCartDraft(organizationId, listingId, item.listingRevision, item.draft, token.version, token.generationId, cartPersistedDraftsRef.current[listingId] ?? item.draft, item.draft);
     const saving = (async () => {
       const response = await fetch("/api/customer/cart", {
         method: "POST",
@@ -214,6 +365,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         throw new Error(result.error ?? "Cart details could not be saved.");
       }
       cartVersionsRef.current[listingId] = { version: result.version!, generationId: result.generationId };
+      cartPersistedDraftsRef.current[listingId] = item.draft;
+      if (sameCartDraft(readSessionCartDraft(organizationId, listingId)?.draft ?? item.draft, item.draft)) clearSessionCartDraft(organizationId, listingId);
       setSelected((current) => current[listingId]
         ? { ...current, [listingId]: { ...current[listingId], version: result.version!, generationId: result.generationId! } }
         : current);
@@ -229,12 +382,20 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       setCartError(message);
     } finally {
       cartSavingRef.current.delete(listingId);
-      setCartSaveState(cartDirtyRef.current.size || cartSavingRef.current.size ? "saving" : "saved");
+      cartSavingDraftsRef.current.delete(listingId);
+      setCartSaveState(cartSavingRef.current.size || cartDirtyRef.current.size && !cartSaveErrorRef.current ? "saving" : "saved");
       if (cartDirtyRef.current.has(listingId) && !cartSaveErrorRef.current && !cartTimersRef.current.has(listingId)) {
         const timer = setTimeout(() => { cartTimersRef.current.delete(listingId); void flushCartItem(listingId); }, 0);
         cartTimersRef.current.set(listingId, timer);
       }
     }
+  }
+
+  function flushCartItemNow(listingId: string) {
+    const timer = cartTimersRef.current.get(listingId);
+    if (timer) clearTimeout(timer);
+    cartTimersRef.current.delete(listingId);
+    void flushCartItem(listingId);
   }
 
   useEffect(() => {
@@ -252,6 +413,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       if (timer) clearTimeout(timer);
       cartTimersRef.current.delete(listingId);
       cartDirtyRef.current.delete(listingId);
+      recoveryConflictIdsRef.current.delete(listingId);
+      setRecoveryConflictIds((current) => current.filter((id) => id !== listingId));
       const pendingSave = cartSavingRef.current.get(listingId);
 
       void Promise.resolve(pendingSave).catch(() => undefined).then(() => {
@@ -261,6 +424,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         cartTimersRef.current.delete(listingId);
         cartDirtyRef.current.delete(listingId);
         delete cartVersionsRef.current[listingId];
+        clearSessionCartDraft(organizationId, listingId);
         cartSaveErrorRef.current = "";
         setCartError("");
         const nextItems = { ...selectedRef.current };
@@ -271,7 +435,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         setPolicyAccepted(false);
         idempotencyKeyRef.current = "";
         setError("");
-        if (Object.keys(nextItems).length === 0) setStepForOrganization({ organizationId, step: "browse" });
+        if (Object.keys(nextItems).length === 0) setStep("browse");
         else setStepForOrganization((current) => current.organizationId === organizationId && current.step === "review"
           ? { ...current, step: "details" }
           : current);
@@ -285,23 +449,31 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       active = false;
       window.removeEventListener("gphkm:customer-cart-updated", handleSharedCartUpdate);
     };
-  }, [organizationId, setCartError, setSelected]);
+  }, [organizationId, setCartError, setSelected, setStep]);
   useEffect(() => () => {
+    preservePendingDrafts();
     for (const timer of cartTimersRef.current.values()) clearTimeout(timer);
     cartTimersRef.current.clear();
     for (const listingId of cartDirtyRef.current) void flushCartItemRef.current(listingId);
-  }, [organizationId]);
+  }, [organizationId, preservePendingDrafts]);
   useEffect(() => {
     const warnBeforeLeavingUnsavedCart = (event: BeforeUnloadEvent) => {
       if (!cartDirtyRef.current.size && !cartSavingRef.current.size) return;
+      preservePendingDrafts();
       event.preventDefault();
       event.returnValue = "";
     };
+    const preserveOnHide = () => { if (document.visibilityState === "hidden") preservePendingDrafts(); };
     window.addEventListener("beforeunload", warnBeforeLeavingUnsavedCart);
-    return () => window.removeEventListener("beforeunload", warnBeforeLeavingUnsavedCart);
-  }, []);
+    document.addEventListener("visibilitychange", preserveOnHide);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeLeavingUnsavedCart);
+      document.removeEventListener("visibilitychange", preserveOnHide);
+    };
+  }, [organizationId, preservePendingDrafts]);
 
   async function flushAllCartItems() {
+    if (recoveryConflictIdsRef.current.size) throw new Error("Choose which saved version to keep before continuing.");
     const listingIds = Object.keys(selectedRef.current);
     for (const timer of cartTimersRef.current.values()) clearTimeout(timer);
     cartTimersRef.current.clear();
@@ -315,6 +487,49 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       }
     }));
     if (cartSaveErrorRef.current) throw new Error(cartSaveErrorRef.current);
+  }
+
+  async function saveRecoveredDrafts() {
+    const resolving = [...recoveryConflictIdsRef.current];
+    for (const listingId of resolving) cartDirtyRef.current.add(listingId);
+    recoveryConflictIdsRef.current.clear();
+    setRecoveryConflictIds([]);
+    cartSaveErrorRef.current = "";
+    setCartError("");
+    setCartSaveState("saving");
+    try {
+      await flushAllCartItems();
+    } catch (caught) {
+      recoveryConflictIdsRef.current = new Set(resolving);
+      setRecoveryConflictIds(resolving);
+      setCartError(caught instanceof Error ? caught.message : "The restored edits could not be saved.");
+    }
+  }
+
+  function selectSharedCartVersions() {
+    const next = { ...selectedRef.current };
+    const resolvedListingIds = [...recoveryConflictIdsRef.current];
+    for (const listingId of recoveryConflictIds) {
+      const item = next[listingId];
+      if (!item) continue;
+      next[listingId] = { ...item, draft: cartPersistedDraftsRef.current[listingId] ?? item.draft };
+      clearSessionCartDraft(organizationId, listingId);
+    }
+    selectedRef.current = next;
+    setSelected(next);
+    recoveryConflictIdsRef.current.clear();
+    setRecoveryConflictIds([]);
+    setInvalidArticleIds((current) => {
+      const updated = new Set(current);
+      for (const listingId of resolvedListingIds) updated.delete(listingId);
+      return updated;
+    });
+    cartSaveErrorRef.current = "";
+    setCartError("");
+    if (cartDirtyRef.current.size) {
+      setCartSaveState("saving");
+      void flushAllCartItems().catch((caught) => setCartError(caught instanceof Error ? caught.message : "The saved placement details could not be synced."));
+    } else setCartSaveState("saved");
   }
 
   async function sendCartAction(body: Record<string, unknown>) {
@@ -332,8 +547,23 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   function change(listingId: string, field: keyof ItemDraft, value: string | boolean) {
     if (cartBusy || !cartLoaded) return;
     idempotencyKeyRef.current = "";
+    const current = selectedRef.current[listingId];
+    if (current) {
+      const draft = { ...current.draft, [field]: value } as ItemDraft;
+      selectedRef.current = { ...selectedRef.current, [listingId]: { ...current, draft } };
+      const token = cartVersionsRef.current[listingId] ?? { version: current.version, generationId: current.generationId };
+      writeSessionCartDraft(organizationId, listingId, current.listingRevision, draft, token.version, token.generationId, cartPersistedDraftsRef.current[listingId] ?? current.draft, cartSavingDraftsRef.current.get(listingId));
+    }
     setSelected((current) => ({ ...current, [listingId]: { ...current[listingId], draft: { ...current[listingId].draft, [field]: value } } }));
     scheduleCartSave(listingId);
+  }
+
+  function setArticleValidity(listingId: string, valid: boolean) {
+    setInvalidArticleIds((current) => {
+      const next = new Set(current);
+      if (valid) next.delete(listingId); else next.add(listingId);
+      return next;
+    });
   }
 
   function toggle(listingId: string, checked: boolean) {
@@ -347,9 +577,15 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     if (!checked) { void removeSelected(listingId); return; }
     const listing = listings.find((item) => item.id === listingId);
     if (!listing) return;
-    setSelected((current) => ({ ...current, [listingId]: { listing, listingRevision: listing.revision, version: 0, generationId: null, draft: emptyDraft() } }));
+    const initialDraft = emptyDraft();
+    const nextSelected = { ...selectedRef.current, [listingId]: { listing, listingRevision: listing.revision, version: 0, generationId: null, draft: initialDraft } };
+    selectedRef.current = nextSelected;
+    cartPersistedDraftsRef.current[listingId] = initialDraft;
+    writeSessionCartDraft(organizationId, listingId, listing.revision, initialDraft, 0, null, initialDraft);
+    setSelected(nextSelected);
     cartVersionsRef.current[listingId] = { version: 0, generationId: null };
     scheduleCartSave(listingId);
+    flushCartItemNow(listingId);
   }
 
   async function removeSelected(listingId: string) {
@@ -369,8 +605,13 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         generationId: selectedRef.current[listingId]?.generationId ?? null,
       };
       await sendCartAction({ action: "remove", listingId, ...token });
+      clearSessionCartDraft(organizationId, listingId);
+      recoveryConflictIdsRef.current.delete(listingId);
       cartDirtyRef.current.delete(listingId);
       cartVersionsRef.current = Object.fromEntries(Object.entries(cartVersionsRef.current).filter(([id]) => id !== listingId));
+      delete cartPersistedDraftsRef.current[listingId];
+      setRecoveryConflictIds((current) => current.filter((id) => id !== listingId));
+      setArticleValidity(listingId, true);
       setSelected((current) => {
         const next = { ...current };
         delete next[listingId];
@@ -407,6 +648,12 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     try {
       await Promise.all([...cartSavingRef.current.values()].map((pending) => pending.catch(() => undefined)));
       await sendCartAction({ action: "clear" });
+      for (const listingId of Object.keys(selectedRef.current)) clearSessionCartDraft(organizationId, listingId);
+      cartPersistedDraftsRef.current = {};
+      setInvalidArticleIds(new Set());
+      recoveryConflictIdsRef.current.clear();
+      setRecoveryConflictIds([]);
+      try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
       cartVersionsRef.current = {};
       setSelected({});
       setStep("browse");
@@ -429,25 +676,25 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
 
   function copySharedDetails() {
     if (cartBusy) return;
+    if (!sharedArticleValid) { setError("Fix the shared article formatting before copying it to placements."); return; }
     idempotencyKeyRef.current = "";
-    setSelected((current) => {
-      const next = { ...current };
-      for (const listing of selectedListings) {
-        const selectedItem = next[listing.id];
-        if (!selectedItem) continue;
-        const draft = selectedItem.draft;
-        next[listing.id] = {
-          ...selectedItem,
-          draft: { ...draft,
-            targetUrl: sharedDetails.targetUrl,
-            anchorText: sharedDetails.anchorText,
-            instructions: sharedDetails.instructions,
-            ...(draft.useWriting ? { writingBrief: sharedDetails.writingBrief } : { articleText: sharedDetails.articleText || normalizeRichArticle("", true) }),
-          },
-        };
-      }
-      return next;
-    });
+    const next = { ...selectedRef.current };
+    for (const listing of selectedListings) {
+      const selectedItem = next[listing.id];
+      if (!selectedItem) continue;
+      const draft = selectedItem.draft;
+      const nextDraft = { ...draft,
+        targetUrl: sharedDetails.targetUrl,
+        anchorText: sharedDetails.anchorText,
+        instructions: sharedDetails.instructions,
+        ...(draft.useWriting ? { writingBrief: sharedDetails.writingBrief } : { articleText: sharedDetails.articleText || normalizeRichArticle("", true) }),
+      };
+      next[listing.id] = { ...selectedItem, draft: nextDraft };
+      const token = cartVersionsRef.current[listing.id] ?? { version: selectedItem.version, generationId: selectedItem.generationId };
+      writeSessionCartDraft(organizationId, listing.id, selectedItem.listingRevision, nextDraft, token.version, token.generationId, cartPersistedDraftsRef.current[listing.id] ?? draft);
+    }
+    selectedRef.current = next;
+    setSelected(next);
     for (const listing of selectedListings) scheduleCartSave(listing.id);
   }
 
@@ -461,8 +708,9 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     scheduleCartSave(listingId);
   }
 
-  function continueToReview() {
+  async function continueToReview() {
     setError("");
+    if (recoveryConflictIdsRef.current.size) { setError("Choose which saved version to keep before continuing."); return; }
     if (!selectedListings.length) { setError("Select at least one website to continue."); return; }
     if (Object.values(selected).some((item) => item.unavailable)) {
       setError("Remove unavailable placements before continuing.");
@@ -474,6 +722,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     }
     for (const listing of selectedListings) {
       const item = selected[listing.id].draft;
+      if (invalidArticleIds.has(listing.id)) { setError(`Fix the article for “${listing.title}” before reviewing your order.`); return; }
       if (!item.targetUrl.trim() || !item.anchorText.trim() || (item.useWriting ? !item.writingBrief.trim() : !richArticleHasText(item.articleText))) {
         setError(`Complete the destination URL, anchor text, and ${item.useWriting ? "writing brief" : "article"} for “${listing.title}”.`);
         return;
@@ -481,6 +730,11 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     }
     if (selectedListings.some((listing) => selected[listing.id].draft.useWriting && !listing.writingEnabled)) {
       setError("Turn off Writing for listings where it is no longer available.");
+      return;
+    }
+    try { await flushAllCartItems(); }
+    catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Placement details could not be saved. Try again.");
       return;
     }
     setConsent(false);
@@ -496,6 +750,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     if (!consent) { setError("Confirm the content rights and publication-partner notice to continue."); return; }
     for (const listing of selectedListings) {
       const item = selected[listing.id].draft;
+      if (invalidArticleIds.has(listing.id)) { setError(`Fix the article for “${listing.title}” before placing your order.`); return; }
       if (!item.targetUrl.trim() || !item.anchorText.trim() || (item.useWriting ? !item.writingBrief.trim() : !richArticleHasText(item.articleText))) {
         setError(`Complete the destination URL, anchor text, and ${item.useWriting ? "writing brief" : "article"} for “${listing.title}”.`);
         return;
@@ -563,6 +818,8 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
         setDisclosuresOutdated(true);
       }
       if (!response.ok) throw new Error(result?.error ?? "Order could not be completed.");
+      for (const listing of selectedListings) clearSessionCartDraft(organizationId, listing.id);
+      try { sessionStorage.removeItem(cartStepStorageKey(organizationId)); } catch { /* Browser storage may be disabled. */ }
       idempotencyKeyRef.current = "";
       notifyCartUpdated();
       router.push(`/customer/orders?organizationId=${encodeURIComponent(organizationId)}&placed=1`);
@@ -582,12 +839,14 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   const fields = (listing: CustomerListing) => {
     const item = selected[listing.id]?.draft;
     if (!item) return null;
-    return <div className="catalogItemDetails">
+    return <div className="catalogItemDetails" onBlurCapture={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) flushCartItemNow(listing.id);
+    }}>
       <label>Destination URL <span>Required</span><input type="url" required maxLength={2048} value={item.targetUrl} onChange={(event) => change(listing.id, "targetUrl", event.currentTarget.value)} placeholder="https://your-site.com/page" /></label>
       <label>Anchor text <span>Required</span><input required maxLength={200} value={item.anchorText} onChange={(event) => change(listing.id, "anchorText", event.currentTarget.value)} placeholder="Text that should link to your page" /></label>
       {(listing.writingEnabled || item.useWriting) && <label className="catalogWriting"><input type="checkbox" checked={item.useWriting} onChange={(event) => change(listing.id, "useWriting", event.currentTarget.checked)} /> {listing.writingEnabled ? `Add GPHKM Writing · ${dollars(listing.writingPriceCents ?? 0)} · about ${listing.writingTurnaroundDays} days` : "Writing is unavailable for this placement. Turn it off and provide your own article."}</label>}
       {item.useWriting ? <>{listing.writingEnabled && <p className="catalogStageText">Writing has two disclosed stages: first draft {dollars(listing.writingFirstDraftCents ?? 0)} and final draft {dollars(listing.writingFinalDraftCents ?? 0)} after your included revision. Approving the first draft without a revision completes both stages. A delivered stage is earned; only undelivered stages may be credited if a cancellation is approved under the disclosed policy. You review and approve the draft before publication instructions are prepared.</p>}<label>Writing brief <span>Required</span><textarea required maxLength={4000} rows={5} value={item.writingBrief} onChange={(event) => change(listing.id, "writingBrief", event.currentTarget.value)} placeholder="Describe the topic, audience, and points to cover" /></label></>
-        : <div className="catalogArticleField"><div className="catalogFieldLabel">Article <span>Required</span></div><RichArticleEditor value={item.articleText} label={`Article for ${listing.title}`} onChange={(value) => change(listing.id, "articleText", value)} /></div>}
+        : <div className="catalogArticleField"><div className="catalogFieldLabel">Article <span>Required</span></div><RichArticleEditor value={item.articleText} label={`Article for ${listing.title}`} onChange={(value) => change(listing.id, "articleText", value)} onValidityChange={(valid) => setArticleValidity(listing.id, valid)} /></div>}
       <label>Additional publication instructions <span>Optional</span><textarea maxLength={4000} rows={3} value={item.instructions} onChange={(event) => change(listing.id, "instructions", event.currentTarget.value)} placeholder="Anything else needed for this placement" /></label>
     </div>;
   };
@@ -643,12 +902,19 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
     {step !== "browse" && <section className="catalogFlow" aria-labelledby="catalog-flow-heading">
       <nav className="catalogStepNav" aria-label="Order progress"><span>1 <span>Choose placements</span></span><span aria-current={step === "details" ? "step" : undefined}>2 <span>Add order details</span></span><span aria-current={step === "review" ? "step" : undefined}>3 <span>Review order</span></span></nav>
       <header className="catalogFlowHeader"><div><p className="catalogFlowCount">{selectedListings.length} placement{selectedListings.length === 1 ? "" : "s"} · {dollars(total)} estimated</p><h2 id="catalog-flow-heading" ref={catalogFlowHeadingRef} tabIndex={-1}>{stepLabel}</h2><p>{step === "details" ? "Add one destination and anchor per placement. Your text stays editable until you place the order." : "Check every placement, the estimated total, and the content-sharing terms before placing the order."}</p></div><button type="button" className="catalogSecondaryButton" disabled={busy} onClick={() => setStep("browse")}>Back to marketplace</button></header>
+      {cartError && <p className="catalogError" role="alert">{cartError}</p>}
+      {step === "details" && recoveryConflictIds.length > 0 && <div className="catalogCartChanged" role="alert">
+        <p>A placement changed in another tab. Your latest local edit is restored. Choose which version to keep.</p>
+        <button type="button" disabled={cartBusy || cartSaveState === "saving"} onClick={() => void saveRecoveredDrafts()}>Save my restored edits</button>
+        <button type="button" className="catalogSecondaryButton" disabled={cartBusy || cartSaveState === "saving"} onClick={selectSharedCartVersions}>Use shared version</button>
+      </div>}
+      {step === "details" && !cartError && <p className="catalogCartSaveState" role="status">{cartSaveState === "saving" ? "Saving placement details…" : "Each placement saves its own details automatically."}</p>}
       {disclosuresOutdated && <div ref={outdatedDisclosureRef} role="alert" tabIndex={-1} className="catalogStaleDisclosure">
-        <p>Checkout terms changed while this page was open. Copy any article or brief you want to keep before reloading; unsent details are stored only in this page and will be cleared on reload.</p>
+        <p>Checkout terms changed while this page was open. Your placement details are saved separately and will be restored after reloading. Review the current details and terms before continuing.</p>
         <button type="button" className="catalogSecondaryButton" disabled={busy} onClick={() => window.location.reload()}>Reload current terms</button>
       </div>}
       {step === "details" ? <>
-        <details className="catalogCopyDetails"><summary>Copy shared details across selected placements</summary><p>Copy details into each selected item, then review and edit it separately. Article formatting copies to placements using customer-supplied content.</p><div className="catalogSharedGrid"><label>Shared destination URL<input type="url" maxLength={2048} value={sharedDetails.targetUrl} onChange={(event) => updateSharedDetail("targetUrl", event.currentTarget.value)} /></label><label>Shared anchor text<input maxLength={200} value={sharedDetails.anchorText} onChange={(event) => updateSharedDetail("anchorText", event.currentTarget.value)} /></label><label>Shared publication instructions<textarea maxLength={4000} rows={3} value={sharedDetails.instructions} onChange={(event) => updateSharedDetail("instructions", event.currentTarget.value)} /></label><div className="catalogSharedArticle"><span>Shared article</span><RichArticleEditor value={sharedDetails.articleText} label="Shared article" onChange={(value) => updateSharedDetail("articleText", value)} /></div><label>Shared writing brief<textarea maxLength={4000} rows={3} value={sharedDetails.writingBrief} onChange={(event) => updateSharedDetail("writingBrief", event.currentTarget.value)} /></label></div><button type="button" className="catalogCopyButton" onClick={copySharedDetails}>Copy into selected placements</button></details>
+        <details className="catalogCopyDetails"><summary>Copy shared details across selected placements</summary><p>Copy details into each selected item, then review and edit it separately. Article formatting copies to placements using customer-supplied content.</p><div className="catalogSharedGrid"><label>Shared destination URL<input type="url" maxLength={2048} value={sharedDetails.targetUrl} onChange={(event) => updateSharedDetail("targetUrl", event.currentTarget.value)} /></label><label>Shared anchor text<input maxLength={200} value={sharedDetails.anchorText} onChange={(event) => updateSharedDetail("anchorText", event.currentTarget.value)} /></label><label>Shared publication instructions<textarea maxLength={4000} rows={3} value={sharedDetails.instructions} onChange={(event) => updateSharedDetail("instructions", event.currentTarget.value)} /></label><div className="catalogSharedArticle"><span>Shared article</span><RichArticleEditor value={sharedDetails.articleText} label="Shared article" onChange={(value) => updateSharedDetail("articleText", value)} onValidityChange={setSharedArticleValid} /></div><label>Shared writing brief<textarea maxLength={4000} rows={3} value={sharedDetails.writingBrief} onChange={(event) => updateSharedDetail("writingBrief", event.currentTarget.value)} /></label></div><button type="button" className="catalogCopyButton" onClick={copySharedDetails}>Copy into selected placements</button></details>
         {unavailableItems.map(([listingId]) => <article className="catalogOrderItem" key={listingId}><header><span className="catalogItemNumber">Unavailable placement</span><div><h3>This placement is no longer available</h3><p>Its saved details remain in the shared cart until removed.</p><button type="button" className="catalogItemRemove" disabled={cartBusy} onClick={() => void removeSelected(listingId)}>Remove from cart</button></div></header></article>)}
         <div className="catalogOrderItems">{selectedListings.map((listing, index) => <article className="catalogOrderItem" key={listing.id}><header><span className="catalogItemNumber">Placement {index + 1}</span><div><h3>{listing.title}</h3><p>{listing.categories.join(" · ")}</p><button type="button" className="catalogItemRemove" disabled={cartBusy} onClick={() => void removeSelected(listing.id)}>Remove from cart</button></div><strong>{dollars(listing.retailPriceCents + (selected[listing.id].draft.useWriting ? listing.writingPriceCents ?? 0 : 0))}</strong></header>{selected[listing.id].listingRevision !== listing.revision && <div className="catalogCartChanged" role="status"><span>Price or terms changed. Review the current listing details below, then accept them to continue.</span><button type="button" disabled={cartBusy} onClick={() => acceptUpdatedListing(listing.id)}>Accept current listing terms</button></div>}{selected[listing.id].unavailable ? <p>This listing is no longer available. Remove it to continue.</p> : <>
           <ListingRequirements listing={listing} showOverview />

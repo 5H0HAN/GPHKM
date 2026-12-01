@@ -165,7 +165,7 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
             }
             else {
               drawArticleRuns(flattenInline(part.content ?? []), {
-                size: part.type === "heading" ? 10 : 9,
+                size: part.type === "heading" ? part.attrs?.level === 1 ? 12 : part.attrs?.level === 2 ? 11 : 10 : 9,
                 indent: 8 + depth * 12 + (firstParagraph ? 10 : 18),
                 ...(firstParagraph ? { listPrefix: prefix } : {}),
               });
@@ -177,7 +177,7 @@ export async function buildSupplierPacketPdf(packet: SupplierPacket): Promise<Ui
         drawBlocks(block.content ?? [], depth + 1);
       } else {
         const heading = block.type === "heading";
-        drawArticleRuns(flattenInline(block.content ?? []), { size: heading ? block.attrs?.level === 2 ? 12 : 10 : 9, indent: 8 + depth * 12, heading });
+        drawArticleRuns(flattenInline(block.content ?? []), { size: heading ? block.attrs?.level === 1 ? 14 : block.attrs?.level === 2 ? 12 : 10 : 9, indent: 8 + depth * 12, heading });
       }
       y -= 4;
       if (y < MARGIN + 28) startPage();

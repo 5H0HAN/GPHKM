@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+test("rich article editor preserves safe Word and Docs formatting without executable pasted markup", async () => {
+  const editor = await readFile(new URL("../src/components/rich-article-editor.tsx", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../src/components/rich-article-editor.module.css", import.meta.url), "utf8");
+  assert.match(editor, /transformPastedHTML: \(html\) => \{/);
+  assert.match(editor, /sanitizePastedArticleHtml\(html, setError, \(\) => \{ rejectedPasteRef\.current = true; \}\)/);
+  assert.match(editor, /handlePaste: \(\) => \{/);
+  assert.match(editor, /rejectPaste\(\);\s+reportError\("This pasted section is too large/);
+  assert.match(editor, /rejectPaste\(\);\s+reportError\("This pasted section is too deeply nested/);
+  assert.match(editor, /new DOMParser\(\)\.parseFromString\(html, "text\/html"\)/);
+  assert.match(editor, /"script", "style", "iframe", "frame"/);
+  assert.match(editor, /if \(!isSafeArticleUrl\(href\)\) \{\s+removedUnsafeLink = true;/);
+  assert.match(editor, /Some pasted links were removed because they did not use a safe HTTP or HTTPS address/);
+  assert.match(editor, /MsoHeading\(\[1-3\]\)/);
+  assert.match(editor, /nodeCount > 50_000 \|\| depth > 64/);
+  assert.match(editor, /getListLevel/);
+  assert.match(editor, /Math\.min\(getListLevel\(candidate\), path\.length\)/);
+  assert.match(editor, /getListStart/);
+  assert.match(editor, /start="\$\{list\.start\}"/);
+  assert.match(editor, /rejectedPasteRef\.current = false/);
+  assert.match(editor, /linkSelectionRef\.current/);
+  assert.match(editor, /Remove link/);
+  assert.match(editor, /Link: \{hoveredLink\}/);
+  assert.doesNotMatch(editor, /window\.prompt/);
+  assert.match(styles, /color: var\(--article-link\)/);
+  assert.match(styles, /color: var\(--article-link-hover\)/);
+  assert.match(styles, /\.content :global\(a:hover\)/);
+});

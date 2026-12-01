@@ -34,6 +34,11 @@
   --warning-soft: #463722;
   --error: #ff9b8c;
   --error-soft: #482a2b;
+  --article-link: #8cc8ff;
+  --article-link-hover: #b7dcff;
+  --font-body: 15px;
+  --font-meta: 12px;
+  --font-editor-mobile: 16px;
   --info: #a8c8dc;
   --info-soft: #273d4a;
   --disabled: #9b9b94;
@@ -69,6 +74,8 @@
   --warning-soft: #f3e7cc;
   --error: #9e342b;
   --error-soft: #f6dfda;
+  --article-link: #0757b8;
+  --article-link-hover: #063f83;
   --info: #365c6e;
   --info-soft: #e0ebed;
   --disabled: #596365;
