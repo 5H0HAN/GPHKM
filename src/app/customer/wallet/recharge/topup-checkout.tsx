@@ -1,13 +1,20 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { loadStripe } from "@stripe/stripe-js";
 import { CheckoutElementsProvider, ContactDetailsElement, PaymentElement, useCheckoutElements } from "@stripe/react-stripe-js/checkout";
 import styles from "./topup-checkout.module.css";
 import customerStyles from "../../customer.module.css";
 
 type Session = { clientSecret: string; publishableKey: string; attemptId: string; amountMinor: string };
+type PendingTopUp = { attemptId: string; amountMinor: string; currency: string; state: "CREATED" | "PENDING"; createdAt: string; canRecover: boolean };
+type RecoveryState = "RESUMABLE" | "PROCESSING" | "EXPIRED" | "CANCELED" | "REVIEW";
+
+function money(minor: string) {
+  const amount = BigInt(minor);
+  return `$${(amount / 100n).toLocaleString("en-US")}.${(amount % 100n).toString().padStart(2, "0")}`;
+}
 
 function PaymentForm({ onSubmitted }: { onSubmitted: () => void }) {
   const result = useCheckoutElements();
@@ -44,19 +51,27 @@ function PaymentForm({ onSubmitted }: { onSubmitted: () => void }) {
   );
 }
 
-export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAvailable }: { organizationId: string; returnedFromProvider: boolean; checkoutAvailable: boolean }) {
+export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted, checkoutAvailable }: {
+  organizationId: string;
+  pendingTopUp: PendingTopUp | null;
+  fundingRestricted: boolean;
+  checkoutAvailable: boolean;
+}) {
+  const router = useRouter();
   const [amount, setAmount] = useState("50.00");
   const [session, setSession] = useState<Session | null>(null);
   const [busy, setBusy] = useState(false);
-  const [submitted, setSubmitted] = useState(returnedFromProvider);
+  const [actionBusy, setActionBusy] = useState<"resume" | "cancel" | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [pendingStatus, setPendingStatus] = useState<RecoveryState | null>(null);
   const [retryPending, setRetryPending] = useState(false);
-  const [blockedByExistingAttempt, setBlockedByExistingAttempt] = useState(false);
   const [error, setError] = useState("");
   const storageKey = `gphkm.wallet.topup.${organizationId}`;
 
   useEffect(() => {
-    if (returnedFromProvider) sessionStorage.removeItem(storageKey);
-  }, [returnedFromProvider, storageKey]);
+    if (pendingTopUp) sessionStorage.removeItem(storageKey);
+  }, [pendingTopUp, storageKey]);
 
   async function begin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -93,9 +108,9 @@ export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAv
         if (body.code === "TOPUP_ALREADY_IN_PROGRESS") {
           sessionStorage.removeItem(storageKey);
           setRetryPending(false);
-          setBlockedByExistingAttempt(true);
+          router.refresh();
         }
-        if (response.status === 400 || response.status === 403 || response.status === 503) {
+        if ([400, 403, 503].includes(response.status)) {
           sessionStorage.removeItem(storageKey);
           setRetryPending(false);
         }
@@ -114,32 +129,107 @@ export function TopUpCheckout({ organizationId, returnedFromProvider, checkoutAv
     }
   }
 
-  if (submitted) return <p role="status" aria-live="polite" aria-atomic="true" className={customerStyles.panelText}>Payment confirmation is being checked. Your wallet changes only after Stripe sends a verified confirmation. Refresh the wallet in a moment to see the result.</p>;
-  if (!checkoutAvailable) return <p className={customerStyles.panelText}>Wallet funding is temporarily unavailable while payment configuration and launch checks are completed. Your existing wallet and orders remain available.</p>;
-  if (blockedByExistingAttempt) return <div role="status" aria-live="polite" className={customerStyles.panelText}>
-    <p>{error || "A wallet top-up is already in progress for this organization. Check wallet activity or contact support before starting another."}</p>
-    <Link href={`/customer/wallet?organizationId=${encodeURIComponent(organizationId)}`}>Review wallet activity</Link>
-  </div>;
+  async function recover(action: "resume" | "cancel") {
+    if (!pendingTopUp) return;
+    setActionBusy(action);
+    setError("");
+    setConfirmCancel(false);
+    try {
+      const response = await fetch("/api/customer/wallet/top-ups/recovery", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ organizationId, attemptId: pendingTopUp.attemptId, action }),
+      });
+      const body = await response.json() as Record<string, unknown>;
+      if (!response.ok || typeof body.status !== "string") {
+        throw new Error(typeof body.error === "string" ? body.error : "The checkout could not be recovered.");
+      }
+      const status = body.status as RecoveryState;
+      setPendingStatus(status);
+      if (status === "RESUMABLE" && action === "resume"
+          && typeof body.clientSecret === "string" && typeof body.publishableKey === "string"
+          && typeof body.attemptId === "string" && typeof body.amountMinor === "string") {
+        setSession({ clientSecret: body.clientSecret, publishableKey: body.publishableKey,
+          attemptId: body.attemptId, amountMinor: body.amountMinor });
+      } else if (status === "CANCELED") {
+        sessionStorage.removeItem(storageKey);
+        router.refresh();
+      } else if (status === "PROCESSING") {
+        router.refresh();
+      } else if (status === "REVIEW") {
+        setError("We couldn’t confirm the Checkout Session state. The attempt remains protected from duplicate payment. Check wallet activity or contact support.");
+      } else if (status === "RESUMABLE" && action === "cancel") {
+        setError("Checkout is still open. Resume it or try canceling again.");
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The checkout could not be recovered.");
+    } finally {
+      setActionBusy(null);
+    }
+  }
+
+  if (submitted) return <p role="status" aria-live="polite" aria-atomic="true" className={customerStyles.panelText}>Payment was submitted. Stripe is verifying it; your wallet changes only after a verified confirmation. Check wallet activity for the current status.</p>;
+
+  if (session) return (
+    <div className={styles.form}>
+      <p className={customerStyles.panelText}>Secure payment for {money(session.amountMinor)} USD</p>
+      <CheckoutElementsProvider stripe={loadStripe(session.publishableKey)} options={{ clientSecret: session.clientSecret }}>
+        <PaymentForm onSubmitted={() => { sessionStorage.removeItem(storageKey); setSubmitted(true); }} />
+      </CheckoutElementsProvider>
+    </div>
+  );
+
+  if (pendingTopUp && pendingStatus !== "CANCELED") return (
+    <div className={styles.form}>
+      <section className={customerStyles.panel} aria-labelledby="pending-topup-title">
+        <h3 className={customerStyles.panelTitle} id="pending-topup-title">Top-up already in progress</h3>
+        <p className={customerStyles.panelText}>{money(pendingTopUp.amountMinor)} USD · {pendingTopUp.state.toLowerCase()}</p>
+        <p className={customerStyles.panelText}>Continue the same secure checkout or cancel it. A new payment attempt stays blocked until Stripe confirms this session is closed. The wallet is credited only after verified payment confirmation.</p>
+        {error ? <p className={styles.error} role="alert">{error}</p> : null}
+        {!pendingTopUp.canRecover ? (
+          <p className={customerStyles.panelText} role="status">The payment session is still being reconciled. Check wallet activity or contact support before trying another top-up.</p>
+        ) : pendingStatus === "PROCESSING" ? (
+          <p className={customerStyles.panelText} role="status">Stripe is processing this payment. Do not start another top-up. Refresh wallet activity in a moment.</p>
+        ) : pendingStatus === "EXPIRED" ? (
+          <p className={customerStyles.panelText} role="status">Checkout expired. Refresh this page to review the latest attempt state.</p>
+        ) : (
+          <div className={styles.form}>
+            <button className={styles.button} type="button" onClick={() => recover("resume")} disabled={actionBusy !== null || !checkoutAvailable}>
+              {actionBusy === "resume" ? "Checking secure checkout…" : "Resume secure payment"}
+            </button>
+            {confirmCancel ? (
+              <div>
+                <p className={customerStyles.panelText}>Stripe must confirm this checkout is expired before the pending attempt can be released.</p>
+                <button className={styles.button} type="button" onClick={() => recover("cancel")} disabled={actionBusy !== null}>
+                  {actionBusy === "cancel" ? "Confirming cancellation…" : "Confirm cancellation"}
+                </button>
+                <button className={styles.button} type="button" onClick={() => setConfirmCancel(false)} disabled={actionBusy !== null}>Keep checkout</button>
+              </div>
+            ) : (
+              <button className={styles.button} type="button" onClick={() => setConfirmCancel(true)} disabled={actionBusy !== null || !checkoutAvailable}>Cancel checkout</button>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+
+  if (fundingRestricted) return <p role="status" className={customerStyles.panelText}>
+    Wallet funding is under payment review. No new top-up can start until Stripe evidence is reconciled. Your recorded balance remains available in wallet history; contact Support if you need help.
+  </p>;
 
   return (
     <div className={styles.form}>
-      {!session ? (
-        <form onSubmit={begin} className={styles.form}>
-          <label className={styles.fieldLabel} htmlFor="topup-amount">Amount (USD)</label>
-          <input id="topup-amount" className={styles.amountInput} type="number" inputMode="decimal" autoComplete="off" min="0.01" step="0.01"
-            value={amount} onChange={(event) => setAmount(event.target.value)} disabled={retryPending} required />
-          <p className={customerStyles.panelText}>A single settled top-up that meets the current minimum grants marketplace access for the current policy term.</p>
-          {error ? <p className={styles.error} role="alert">{error}</p> : null}
-          <button className={styles.button} type="submit" disabled={busy}>{busy ? "Preparing secure checkout…" : retryPending ? "Retry secure checkout" : "Continue to payment"}</button>
-        </form>
-      ) : (
-        <>
-          <p className={customerStyles.panelText}>Top-up attempt {session.attemptId.slice(0, 8)} · {"$"}{(Number(session.amountMinor) / 100).toFixed(2)} USD</p>
-          <CheckoutElementsProvider stripe={loadStripe(session.publishableKey)} options={{ clientSecret: session.clientSecret }}>
-            <PaymentForm onSubmitted={() => { sessionStorage.removeItem(storageKey); setSubmitted(true); }} />
-          </CheckoutElementsProvider>
-        </>
-      )}
+      {!checkoutAvailable ? <p className={customerStyles.panelText}>Wallet funding is temporarily unavailable while payment configuration and launch checks are completed. Your existing wallet and orders remain available.</p> : null}
+      {checkoutAvailable ? <form onSubmit={begin} className={styles.form}>
+        <label className={styles.fieldLabel} htmlFor="topup-amount">Amount (USD)</label>
+        <input id="topup-amount" className={styles.amountInput} type="number" inputMode="decimal" autoComplete="off" min="0.01" step="0.01"
+          value={amount} onChange={(event) => setAmount(event.target.value)} disabled={retryPending} required />
+        <p className={customerStyles.panelText}>A single settled top-up that meets the current minimum grants marketplace access for the current policy term.</p>
+        {error ? <p className={styles.error} role="alert">{error}</p> : null}
+        <button className={styles.button} type="submit" disabled={busy}>{busy ? "Preparing secure checkout…" : retryPending ? "Retry secure checkout" : "Continue to payment"}</button>
+      </form> : null}
     </div>
   );
 }

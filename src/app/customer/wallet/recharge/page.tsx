@@ -3,6 +3,9 @@ import styles from "../../customer.module.css";
 import { loadCustomerWorkspace, selectedOrganizationId } from "../../workspace";
 import { TopUpCheckout } from "./topup-checkout";
 import { isStripeWalletCheckoutAvailable } from "@/server/payments/stripe";
+import { getOpenCustomerStripeTopUp } from "@/server/wallet/topups";
+import { headers } from "next/headers";
+import { getWalletSummary } from "@/server/wallet/read";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +19,19 @@ export default async function RechargePage({ searchParams }: { searchParams: Pro
   if (!organizationId || !organization || organization.role !== "OWNER") {
     return <div className={styles.error}>Only an organization Owner can load wallet balance. Ask an Owner to continue.</div>;
   }
-  const returnedFromProvider = typeof params.session_id === "string" && requestedOrganizationId === organizationId;
+  let pendingTopUp = null;
+  let fundingRestricted = false;
+  let recoveryStateAvailable = false;
+  try {
+    const requestHeaders = await headers();
+    const [openTopUp, wallet] = await Promise.all([
+      getOpenCustomerStripeTopUp(requestHeaders, organizationId),
+      getWalletSummary(requestHeaders, organizationId),
+    ]);
+    pendingTopUp = openTopUp;
+    fundingRestricted = wallet.spendingRestricted;
+    recoveryStateAvailable = true;
+  } catch { /* Fail closed if the current wallet and recovery state cannot be checked. */ }
 
   return (
     <>
@@ -29,7 +44,8 @@ export default async function RechargePage({ searchParams }: { searchParams: Pro
       <section className={styles.panel}>
         <h2 className={styles.panelTitle}>Add funds to your organization wallet</h2>
         <p className={styles.panelText}>Payments are charged in USD. Your organization wallet is credited only after a verified payment confirmation.</p>
-        <TopUpCheckout organizationId={organizationId} returnedFromProvider={returnedFromProvider} checkoutAvailable={isStripeWalletCheckoutAvailable()} />
+        <TopUpCheckout organizationId={organizationId} pendingTopUp={pendingTopUp} fundingRestricted={fundingRestricted}
+          checkoutAvailable={recoveryStateAvailable && isStripeWalletCheckoutAvailable()} />
         <Link className={styles.panelAction} href={`/customer/wallet?organizationId=${encodeURIComponent(organizationId)}`}>Return to wallet</Link>
       </section>
     </>

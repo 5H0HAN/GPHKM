@@ -34,6 +34,7 @@ The account area includes:
 - Organization settings, membership, and an optional Owner-managed billing profile containing legal name, billing email, and billing address. V1 does not generate invoices or collect tax IDs, phone numbers, or other billing details. Members, staff, and suppliers cannot view these fields; retention follows L-09.
 - Itemized order history and customer-safe status history.
 - Organization wallet balance and recharge history for the Owner; members see balance/sufficiency but not recharge history.
+- An organization Owner may resume the same open Stripe Checkout Session or request its cancellation. Unknown provider state continues to block another top-up; wallet credit still requires verified payment evidence.
 - Transactional notification preferences and an optional, separate, revocable newsletter choice.
 - Text-only Support requests opened from an order or item, with customer-visible status and replies.
 

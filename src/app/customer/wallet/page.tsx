@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { getRechargeHistory, getWalletSummary } from "@/server/wallet/read";
+import { PendingTopUpActions } from "./pending-topup-actions";
 import { loadCustomerWorkspace, selectedOrganizationId } from "../workspace";
 import styles from "../customer.module.css";
 
@@ -68,10 +69,12 @@ export default async function WalletPage({ searchParams }: { searchParams: Promi
             <>
               <ul className={styles.list}>
                 {history.entries.map((entry) => (
-                  <li className={styles.listItem} key={entry.id}>
+                  <li className={`${styles.listItem} ${styles.walletHistoryItem}`} key={entry.id}>
                     <span>{new Date(entry.createdAt).toLocaleDateString("en-US", { dateStyle: "medium" })}</span>
                     <span>{money(String(entry.amountMinor))}</span>
-                    <span>{entry.status}</span>
+                    <span>{entry.status === "REVIEW" ? "UNDER REVIEW" : entry.status}</span>
+                    {["CREATED", "PENDING"].includes(entry.status) ? <PendingTopUpActions
+                      organizationId={organizationId} attemptId={entry.id} canRecover={entry.canRecover} /> : null}
                   </li>
                 ))}
               </ul>

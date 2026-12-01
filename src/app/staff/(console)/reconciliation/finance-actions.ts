@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { recordFinanceFindingAction, refreshStripeProviderFacts, resolveMissingStripeCheckoutSession, resolveStripeReconciliation, runFinanceReconciliation } from "@/server/wallet/finance-reconciliation";
+import { recordFinanceFindingAction, refreshStripeProviderFacts, resolveCanceledPaidStripeTopUp, resolveMissingStripeCheckoutSession, resolveStripeReconciliation, runFinanceReconciliation } from "@/server/wallet/finance-reconciliation";
 import { recordStripePayoutBankReview, refreshStripePayoutFacts } from "@/server/wallet/payout-reconciliation";
 import { logSafeFailure } from "@/server/observability/safe-log";
 
@@ -63,6 +63,17 @@ export async function resolveStripeReconciliationAction(form: FormData) {
   revalidatePath("/staff/reconciliation");
   const partial = BigInt(result.uncovered_minor) > 0n;
   redirect(`/staff/reconciliation?stripeResolved=${partial ? "false" : "true"}&stripePartial=${partial ? "true" : "false"}&providerLoss=${encodeURIComponent(result.provider_loss_minor)}&recovered=${encodeURIComponent(result.wallet_recovery_minor)}&uncovered=${encodeURIComponent(result.uncovered_minor)}`);
+}
+
+export async function resolveCanceledPaidStripeTopUpAction(form: FormData) {
+  const attemptId = await resolveCanceledPaidStripeTopUp(await headers(), {
+    attemptId: field(form, "attemptId"),
+    snapshotId: field(form, "snapshotId"),
+    evidenceReference: field(form, "evidenceReference"),
+    reason: field(form, "reason"),
+  });
+  revalidatePath("/staff/reconciliation");
+  redirect(`/staff/reconciliation?canceledTopUpResolved=${encodeURIComponent(attemptId ?? "")}`);
 }
 
 export async function resolveMissingStripeCheckoutSessionAction(form: FormData) {

@@ -40,9 +40,13 @@ export async function getRechargeHistory(headers: Headers, organizationId: strin
       id: paymentAttempt.id,
       amountMinor: paymentAttempt.amountMinor,
       currency: paymentAttempt.currency,
-      status: paymentAttempt.state,
+      status: sql<string>`case when ${paymentAttempt.state} = 'CANCELED'
+        and public.gphkm_customer_stripe_topup_review_open(${paymentAttempt.id}) then 'REVIEW'
+        else ${paymentAttempt.state} end`,
       createdAt: paymentAttempt.createdAt,
       settledAt: paymentAttempt.settledAt,
+      canRecover: sql<boolean>`case when ${paymentAttempt.state} in ('CREATED', 'PENDING')
+        then public.gphkm_customer_can_recover_stripe_topup(${paymentAttempt.id}) else false end`,
     }).from(paymentAttempt)
       .where(eq(paymentAttempt.organizationId, organizationId))
       .orderBy(desc(paymentAttempt.createdAt), desc(paymentAttempt.id))

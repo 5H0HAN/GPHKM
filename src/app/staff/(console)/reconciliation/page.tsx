@@ -3,7 +3,7 @@ import { getStripeWalletReconciliation } from "@/server/wallet/topups";
 import styles from "../reconciliation.module.css";
 import { listUnknownCustomerEmails } from "@/server/notifications/reconciliation";
 import { reconcileCustomerEmailAction } from "./notification-actions";
-import { recordFinanceFindingActionAction, recordStripePayoutBankReviewAction, refreshStripePayoutFactsAction, refreshStripeProviderFactsAction, resolveMissingStripeCheckoutSessionAction, resolveStripeReconciliationAction } from "./finance-actions";
+import { recordFinanceFindingActionAction, recordStripePayoutBankReviewAction, refreshStripePayoutFactsAction, refreshStripeProviderFactsAction, resolveCanceledPaidStripeTopUpAction, resolveMissingStripeCheckoutSessionAction, resolveStripeReconciliationAction } from "./finance-actions";
 import { RunReconciliationControl } from "./run-reconciliation-control";
 import { getLatestFinanceReconciliation, listStripeProviderSnapshots } from "@/server/wallet/finance-reconciliation";
 import { listStripePayoutReconciliation } from "@/server/wallet/payout-reconciliation";
@@ -147,13 +147,25 @@ export default async function ReconciliationPage({ searchParams }: { searchParam
               <td>{usd(snapshot.facts.refundedSucceededMinor)} succeeded · {snapshot.facts.pendingRefundCount} pending<small>{snapshot.facts.refunds.map((refund) => `${refund.id}: ${usd(refund.amountMinor)} ${refund.currency.toUpperCase()} · ${refund.status}${refund.balanceTransaction ? ` · BT ${usd(refund.balanceTransaction.amountMinor)}, fee ${usd(refund.balanceTransaction.feeMinor)}, net ${usd(refund.balanceTransaction.netMinor)}` : " · balance transaction unavailable"}`).join("; ") || "No refunds"}</small></td>
               <td>{snapshot.facts.openDisputeCount} open<small>{snapshot.facts.disputes.map((dispute) => `${dispute.id}: ${usd(dispute.amountMinor)} ${dispute.currency.toUpperCase()} · ${dispute.status}${dispute.balanceTransactions.length ? ` · BT ${dispute.balanceTransactions.map((transaction) => `${usd(transaction.amountMinor)} / fee ${usd(transaction.feeMinor)} / net ${usd(transaction.netMinor)}`).join(", ")}` : " · no balance transactions"}`).join("; ") || "No disputes"}</small></td>
               <td>{snapshot.snapshot_complete && snapshot.facts.paginationComplete && snapshot.facts.detailComplete ? "Complete retrieval" : "Incomplete · review required"}
-                <form action={resolveStripeReconciliationAction} className={styles.financeForm}>
+                {snapshot.attempt_state === "CANCELED" ? <form action={resolveCanceledPaidStripeTopUpAction} className={styles.financeForm}>
+                  <p className={styles.disclaimer}>This audited action settles the canceled attempt only when the current Stripe Checkout Session and PaymentIntent confirm a full, successful, non-refunded payment with no open disputes. It posts one wallet credit and any qualifying access grant.</p>
                   <input type="hidden" name="attemptId" value={snapshot.payment_attempt_id} />
                   <input type="hidden" name="snapshotId" value={snapshot.snapshot_id} />
                   <label>Evidence reference<input name="evidenceReference" maxLength={200} required /></label>
                   <label>Finance decision note<textarea name="reason" minLength={10} maxLength={1000} required /></label>
-                <button type="submit" disabled={!snapshot.snapshot_complete || !snapshot.facts.paginationComplete || !snapshot.facts.detailComplete}>Record Finance recovery decision</button>
-                </form>
+                  <button type="submit" disabled={!snapshot.snapshot_complete || !snapshot.facts.paginationComplete || !snapshot.facts.detailComplete
+                    || snapshot.facts.checkoutSessionStatus !== "complete" || snapshot.facts.checkoutSessionPaymentStatus !== "paid"
+                    || snapshot.facts.paymentStatus !== "succeeded" || snapshot.facts.amountReceivedMinor !== snapshot.facts.amountMinor
+                    || snapshot.facts.pendingRefundCount !== 0 || snapshot.facts.openDisputeCount !== 0
+                    || snapshot.facts.refundedSucceededMinor !== "0" || snapshot.facts.disputeBalanceNetMinor !== "0"
+                    || snapshot.facts.refunds.length !== 0 || snapshot.facts.disputes.length !== 0}>Settle verified paid top-up</button>
+                </form> : <form action={resolveStripeReconciliationAction} className={styles.financeForm}>
+                  <input type="hidden" name="attemptId" value={snapshot.payment_attempt_id} />
+                  <input type="hidden" name="snapshotId" value={snapshot.snapshot_id} />
+                  <label>Evidence reference<input name="evidenceReference" maxLength={200} required /></label>
+                  <label>Finance decision note<textarea name="reason" minLength={10} maxLength={1000} required /></label>
+                  <button type="submit" disabled={!snapshot.snapshot_complete || !snapshot.facts.paginationComplete || !snapshot.facts.detailComplete}>Record Finance recovery decision</button>
+                </form>}
               </td>
             </>}
           </tr>)}

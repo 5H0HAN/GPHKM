@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { getStripeWebhookDb } from "@/db/stripe-webhook";
 import { paymentAttempt } from "@/db/schema";
 import { parseUsdMinorUnits } from "@/modules/wallet/usd-amount";
+import { expireOpenWalletCheckoutSession, inspectWalletCheckoutSession } from "@/modules/wallet/topup-recovery";
 import { requireVerifiedCustomer, withOrganizationContext, withProtectedOrganizationContext } from "@/server/identity/customer-context";
 import { requireStaffAccess } from "@/server/auth/staff";
 import { getStripeRuntime, getStripeWebhookSecret, isDefinitiveCheckoutSessionCreateFailure, requireStripeWalletPublishableKey, stripeWalletReturnUrl } from "@/server/payments/stripe";
@@ -95,6 +96,129 @@ export async function createStripeWalletTopUp(
     currency: "USD" as const,
     publishableKey,
   };
+}
+
+export async function getOpenCustomerStripeTopUp(headers: Headers, organizationId: string) {
+  return withOrganizationContext(headers, organizationId, async (tx, role) => {
+    if (role !== "OWNER") throw new Error("Forbidden");
+    const [row] = await tx.select({
+      id: paymentAttempt.id,
+      amountMinor: paymentAttempt.amountMinor,
+      currency: paymentAttempt.currency,
+      state: paymentAttempt.state,
+      createdAt: paymentAttempt.createdAt,
+      hasCheckoutSession: paymentAttempt.providerCheckoutSessionId,
+    }).from(paymentAttempt).where(and(
+      eq(paymentAttempt.organizationId, organizationId),
+      eq(paymentAttempt.provider, "STRIPE"),
+      sql`${paymentAttempt.state} in ('CREATED', 'PENDING')`,
+    )).limit(1);
+    if (!row) return null;
+    const { rows: riskRows } = await tx.execute(sql`select public.gphkm_customer_can_recover_stripe_topup(${row.id}) as allowed`);
+    const risk = riskRows[0] as { allowed?: boolean } | undefined;
+    return {
+      attemptId: row.id,
+      amountMinor: row.amountMinor,
+      currency: row.currency,
+      state: row.state as "CREATED" | "PENDING",
+      createdAt: row.createdAt.toISOString(),
+      canRecover: Boolean(row.hasCheckoutSession) && risk?.allowed === true,
+    };
+  });
+}
+
+type WalletTopUpRecoveryAction = "resume" | "cancel";
+
+export async function recoverCustomerStripeWalletTopUp(
+  headers: Headers,
+  organizationId: string,
+  attemptId: string,
+  action: WalletTopUpRecoveryAction,
+) {
+  if (!UUID.test(attemptId)) throw new Error("Invalid request");
+  const attempt = await withOrganizationContext(headers, organizationId, async (tx, role) => {
+    if (role !== "OWNER") throw new Error("Forbidden");
+    const [row] = await tx.select({
+      id: paymentAttempt.id,
+      amountMinor: paymentAttempt.amountMinor,
+      currency: paymentAttempt.currency,
+      state: paymentAttempt.state,
+      sessionId: paymentAttempt.providerCheckoutSessionId,
+    }).from(paymentAttempt).where(and(
+      eq(paymentAttempt.id, attemptId),
+      eq(paymentAttempt.organizationId, organizationId),
+      eq(paymentAttempt.provider, "STRIPE"),
+    )).limit(1);
+    if (!row) throw new Error("Top-up attempt unavailable");
+    const { rows } = await tx.execute(sql`select public.gphkm_customer_can_recover_stripe_topup(${row.id}) as allowed`);
+    return { ...row, recoveryAllowed: (rows[0] as { allowed?: boolean } | undefined)?.allowed === true };
+  });
+
+  if (attempt.state === "CANCELED") {
+    const underReview = await withOrganizationContext(headers, organizationId, async (tx, role) => {
+      if (role !== "OWNER") throw new Error("Forbidden");
+      const { rows } = await tx.execute(sql`select public.gphkm_customer_stripe_topup_review_open(${attempt.id}) as review_open`);
+      return (rows[0] as { review_open?: boolean } | undefined)?.review_open === true;
+    });
+    return underReview ? { status: "REVIEW" as const } : { status: "CANCELED" as const };
+  }
+  if (attempt.state === "SETTLED") return { status: "PROCESSING" as const };
+  if (!["CREATED", "PENDING"].includes(attempt.state) || !attempt.sessionId || attempt.currency !== "USD"
+      || !attempt.recoveryAllowed) {
+    return { status: "REVIEW" as const };
+  }
+
+  const runtime = getStripeRuntime();
+  if (!runtime) return { status: "REVIEW" as const };
+  const expected = {
+    attemptId: attempt.id,
+    sessionId: attempt.sessionId,
+    amountMinor: attempt.amountMinor,
+    mode: runtime.mode,
+  } as const;
+  let session: Stripe.Checkout.Session;
+  try {
+    session = await runtime.client.checkout.sessions.retrieve(attempt.sessionId);
+  } catch {
+    return { status: "REVIEW" as const };
+  }
+
+  async function recordConfirmedExpiry() {
+    return withOrganizationContext(headers, organizationId, async (tx, role) => {
+      if (role !== "OWNER") throw new Error("Forbidden");
+      const { rows } = await tx.execute(sql`select public.gphkm_cancel_customer_stripe_topup(${attempt.id}, ${attempt.sessionId}) as state`);
+      return (rows[0] as { state?: string } | undefined)?.state === "CANCELED";
+    });
+  }
+
+  if (action === "resume") {
+    const inspected = inspectWalletCheckoutSession(session, expected);
+    if (inspected.status === "EXPIRED") {
+      try { return await recordConfirmedExpiry() ? { status: "CANCELED" as const } : { status: "REVIEW" as const }; }
+      catch { return { status: "REVIEW" as const }; }
+    }
+    if (inspected.status !== "RESUMABLE" || !inspected.clientSecret) return { status: inspected.status };
+    let publishableKey: string;
+    try {
+      publishableKey = requireStripeWalletPublishableKey(runtime);
+    } catch {
+      return { status: "REVIEW" as const };
+    }
+    return { status: "RESUMABLE" as const, clientSecret: inspected.clientSecret, publishableKey, attemptId: attempt.id, amountMinor: attempt.amountMinor };
+  }
+
+  const result = await expireOpenWalletCheckoutSession(session, expected, {
+    expire: (id) => runtime.client.checkout.sessions.expire(id),
+    retrieve: (id) => runtime.client.checkout.sessions.retrieve(id),
+  });
+  if (result.status !== "EXPIRED") return { status: result.status };
+
+  try {
+    const canceled = await recordConfirmedExpiry();
+    return canceled ? { status: "CANCELED" as const } : { status: "REVIEW" as const };
+  } catch {
+    return { status: "REVIEW" as const };
+  }
 }
 
 export async function processVerifiedStripeEvent(input: {

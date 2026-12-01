@@ -70,9 +70,10 @@ export async function refreshStripeProviderFacts(headers: Headers, attemptId: st
   const attempt = await db.transaction(async (tx) => {
     await tx.execute(sql`select set_config('app.user_id', ${actor.userId}, true)`);
     const { rows } = await tx.execute(sql`select * from public.gphkm_get_stripe_review_attempt(${attemptId})`);
-    return rows[0] as { payment_attempt_id: string; provider_payment_id: string; amount_minor: string; currency: string; state: string } | undefined;
+    return rows[0] as { payment_attempt_id: string; provider_payment_id: string; checkout_session_id: string;
+      amount_minor: string; currency: string; state: string } | undefined;
   });
-  if (!attempt?.provider_payment_id) throw new Error("Stripe funding attempt is not available for provider review");
+  if (!attempt?.provider_payment_id || !attempt.checkout_session_id) throw new Error("Stripe funding attempt is not available for provider review");
 
   const refresh = await db.transaction(async (tx) => {
     await tx.execute(sql`select set_config('app.user_id', ${actor.userId}, true)`);
@@ -82,6 +83,19 @@ export async function refreshStripeProviderFacts(headers: Headers, attemptId: st
   if (!refresh?.refresh_id) throw new Error("Stripe provider refresh could not be started");
 
   // Provider reads happen before the database write transaction. Only an allowlisted summary is persisted.
+  const checkoutSession = await runtime.client.checkout.sessions.retrieve(attempt.checkout_session_id);
+  const checkoutPaymentIntent = typeof checkoutSession.payment_intent === "string"
+    ? checkoutSession.payment_intent : checkoutSession.payment_intent?.id ?? null;
+  if (checkoutSession.id !== attempt.checkout_session_id || checkoutSession.mode !== "payment"
+      || checkoutSession.metadata?.paymentAttemptId !== attempt.payment_attempt_id
+      || checkoutSession.amount_total !== Number(attempt.amount_minor)
+      || checkoutSession.currency?.toLowerCase() !== attempt.currency.toLowerCase()
+      || checkoutSession.livemode !== (runtime.mode === "live")
+      || checkoutSession.status !== "complete" || checkoutSession.payment_status !== "paid"
+      || checkoutPaymentIntent !== attempt.provider_payment_id) {
+    throw new Error("Current Stripe Checkout Session does not match the funding attempt");
+  }
+
   const intent = await runtime.client.paymentIntents.retrieve(attempt.provider_payment_id, {
     expand: ["latest_charge.balance_transaction"],
   });
@@ -168,6 +182,10 @@ export async function refreshStripeProviderFacts(headers: Headers, attemptId: st
   });
   let facts = {
     providerPaymentId: intent.id,
+    checkoutSessionId: checkoutSession.id,
+    checkoutSessionStatus: checkoutSession.status,
+    checkoutSessionPaymentStatus: checkoutSession.payment_status,
+    checkoutSessionMode: checkoutSession.livemode ? "live" : "test",
     refreshId: refresh.refresh_id,
     providerMode: runtime.mode,
     amountMinor: String(intent.amount),
@@ -212,6 +230,28 @@ export async function refreshStripeProviderFacts(headers: Headers, attemptId: st
   });
 }
 
+export async function resolveCanceledPaidStripeTopUp(headers: Headers, input: {
+  attemptId: string;
+  snapshotId: string;
+  evidenceReference: string;
+  reason: string;
+}) {
+  if (!UUID.test(input.attemptId) || !UUID.test(input.snapshotId)
+      || input.evidenceReference.trim().length < 3 || input.evidenceReference.trim().length > 200
+      || /[\u0000-\u001f\u007f]/.test(input.evidenceReference)
+      || input.reason.trim().length < 10 || input.reason.trim().length > 1000
+      || /[\u0000-\u001f\u007f]/.test(input.reason)) {
+    throw new Error("Canceled top-up resolution details are invalid");
+  }
+  const actor = await requireStaffAccess(headers, "wallet.reconcile");
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.user_id', ${actor.userId}, true)`);
+    const { rows } = await tx.execute(sql`select public.gphkm_resolve_canceled_paid_topup(
+      ${input.attemptId}, ${input.snapshotId}, ${input.evidenceReference}, ${input.reason}) as attempt_id`);
+    return (rows[0] as { attempt_id?: string } | undefined)?.attempt_id ?? null;
+  });
+}
+
 export async function listStripeProviderSnapshots(headers: Headers) {
   const actor = await requireStaffAccess(headers, "wallet.reconcile");
   return db.transaction(async (tx) => {
@@ -221,6 +261,7 @@ export async function listStripeProviderSnapshots(headers: Headers) {
       payment_attempt_id: string; organization_id: string; attempt_state: string; case_id: string;
       snapshot_id: string | null; snapshot_created_at: Date | null; snapshot_complete: boolean | null; facts: {
         providerPaymentId: string; providerMode: "test" | "live"; amountMinor: string; amountReceivedMinor: string; currency: string;
+        checkoutSessionId: string; checkoutSessionStatus: string; checkoutSessionPaymentStatus: string; checkoutSessionMode: "test" | "live";
         paymentStatus: string; chargeId: string | null; chargeBalanceTransaction: { id: string; amountMinor: string; feeMinor: string; netMinor: string; currency: string; type: string; status: string } | null;
         refreshedAt: string; paginationComplete: boolean; detailComplete: boolean;
         refundedSucceededMinor: string; pendingRefundCount: number; openDisputeCount: number;
