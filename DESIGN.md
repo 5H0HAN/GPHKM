@@ -25,6 +25,10 @@ colors:
   secondary-paper-text: "#404a4e"
   muted-ink-text: "#a9a69d"
   muted-paper-text: "#596365"
+  article-link-ink: "#8cc8ff"
+  article-link-ink-hover: "#b7dcff"
+  article-link-paper: "#0757b8"
+  article-link-paper-hover: "#063f83"
 typography:
   display:
     fontFamily: "GPHKM Geist, Segoe UI, sans-serif"
@@ -54,6 +58,14 @@ typography:
     fontSize: "12px"
     fontWeight: 650
     letterSpacing: "0.12em"
+  meta:
+    fontFamily: "GPHKM Geist, Segoe UI, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+  mobile-editor:
+    fontFamily: "GPHKM Geist, Segoe UI, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
 rounded:
   square: "0px"
   control: "5px"
@@ -119,6 +131,7 @@ The palette pairs deep blue-ink surfaces with warm paper text; coral is reserved
 
 ### Secondary
 - **Completion sage**: positive and approved status cues; it is not a substitute for a textual status label.
+- **Article-link blue**: distinguishes embedded article links and their hover state in the editor and customer-safe article previews; use the ink or paper pair according to theme.
 
 ### Neutral
 - **Blue ink**: the default canvas, raised work surfaces, and primary text in light mode.

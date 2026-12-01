@@ -28,9 +28,12 @@ function inline(node: RichArticleNode, key: string): ReactNode {
 
 function blocks(nodes: RichArticleNode[], prefix: string): ReactNode[] {
   return keyedNodes(nodes, prefix).map(({ node, key }) => {
-    if (node.type === "heading") return node.attrs?.level === 2
-      ? <h2 key={key}>{keyedNodes(node.content ?? [], key).map(({ node: child, key: childKey }) => inline(child, childKey))}</h2>
-      : <h3 key={key}>{keyedNodes(node.content ?? [], key).map(({ node: child, key: childKey }) => inline(child, childKey))}</h3>;
+    if (node.type === "heading") {
+      const content = keyedNodes(node.content ?? [], key).map(({ node: child, key: childKey }) => inline(child, childKey));
+      if (node.attrs?.level === 1) return <h1 key={key}>{content}</h1>;
+      if (node.attrs?.level === 2) return <h2 key={key}>{content}</h2>;
+      return <h3 key={key}>{content}</h3>;
+    }
     if (node.type === "bulletList") return <ul key={key}>{keyedNodes(node.content ?? [], key).map(({ node: item, key: itemKey }) => <li key={itemKey}>{blocks(item.content ?? [], itemKey)}</li>)}</ul>;
     if (node.type === "orderedList") return <ol key={key} start={Number(node.attrs?.start ?? 1)} type={node.attrs?.type as "1" | "a" | "A" | "i" | "I" | undefined}>{keyedNodes(node.content ?? [], key).map(({ node: item, key: itemKey }) => <li key={itemKey}>{blocks(item.content ?? [], itemKey)}</li>)}</ol>;
     if (node.type === "blockquote") return <blockquote key={key}>{blocks(node.content ?? [], key)}</blockquote>;

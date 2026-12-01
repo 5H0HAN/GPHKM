@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeRichArticle, normalizeRichArticle, renderRichArticleHtml, renderRichArticleText } from "../src/modules/orders/rich-article.ts";
+import { decodeRichArticle, encodeEditorRichArticle, normalizeRichArticle, renderRichArticleHtml, renderRichArticleText, richArticleHasText } from "../src/modules/orders/rich-article.ts";
 
 test("rich article keeps supported formatting and safe links in canonical HTML output", () => {
   const article = JSON.stringify({
@@ -30,4 +30,18 @@ test("article text is escaped, legacy text stays plain, and unsafe or unknown ma
   const emptyParagraph = normalizeRichArticle(JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] }), true);
   assert.deepEqual(decodeRichArticle(emptyParagraph).content, [{ type: "paragraph", content: [] }]);
   assert.throws(() => normalizeRichArticle("   ", false), /Enter an article/);
+});
+
+test("editor output keeps heading one and strips extension-only or unsafe pasted link attributes", () => {
+  const encoded = encodeEditorRichArticle({ type: "doc", content: [
+    { type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Skills" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Safe link", marks: [{ type: "link", attrs: { href: "https://example.test/?a=1&b=2", target: "_blank", rel: "noopener noreferrer", class: "copied-link" } }] }] },
+    { type: "paragraph", content: [{ type: "text", text: "Unsafe link stays readable", marks: [{ type: "link", attrs: { href: "javascript:alert(1)", target: "_blank" } }] }] },
+  ] }, false);
+  const document = decodeRichArticle(encoded);
+  assert.equal(document.content[0].attrs.level, 1);
+  assert.deepEqual(document.content[1].content[0].marks, [{ type: "link", attrs: { href: "https://example.test/?a=1&b=2" } }]);
+  assert.equal(document.content[2].content[0].marks, undefined);
+  assert.match(renderRichArticleHtml(encoded), /<h1>Skills<\/h1>/);
+  assert.equal(richArticleHasText('{"type":"doc","content":[{"type":"wat"}]}'), false);
 });
