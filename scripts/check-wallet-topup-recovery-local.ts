@@ -283,11 +283,20 @@ try {
   snapshotFacts.refreshedAt = new Date(Date.now() + 1000).toISOString();
   await setup.query("insert into stripe_finance_snapshot (id, payment_attempt_id, actor_user_id, facts, payload_hash, complete) values ($1, $2, $3, $4::jsonb, $5, true)",
     [snapshotId, attemptId, financeId, JSON.stringify({ ...snapshotFacts, refreshId }), hash]);
+  const newerRefreshId = randomUUID();
+  await setup.query("insert into stripe_finance_refresh (id, payment_attempt_id, actor_user_id, started_at) values ($1, $2, $3, clock_timestamp() + interval '2 seconds')",
+    [newerRefreshId, attemptId, financeId]);
+  await assert.rejects(() => resolveAsFinance(runtime, snapshotId), (error: unknown) =>
+    typeof error === "object" && error !== null && "code" in error && error.code === "23514");
+  const latestSnapshotId = randomUUID();
+  snapshotFacts.refreshedAt = new Date(Date.now() + 3000).toISOString();
+  await setup.query("insert into stripe_finance_snapshot (id, payment_attempt_id, actor_user_id, facts, payload_hash, complete) values ($1, $2, $3, $4::jsonb, $5, true)",
+    [latestSnapshotId, attemptId, financeId, JSON.stringify({ ...snapshotFacts, refreshId: newerRefreshId }), hash]);
   assert.deepEqual(await Promise.all([
-    resolveAsFinance(runtime, snapshotId),
-    resolveAsFinance(runtimeB, snapshotId),
+    resolveAsFinance(runtime, latestSnapshotId),
+    resolveAsFinance(runtimeB, latestSnapshotId),
   ]), [attemptId, attemptId], "concurrent Finance replay is idempotent under the wallet-risk lock");
-  assert.equal(await resolveAsFinance(runtime, snapshotId), attemptId, "same Finance decision replays idempotently");
+  assert.equal(await resolveAsFinance(runtime, latestSnapshotId), attemptId, "same Finance decision replays idempotently");
   const settled = await setup.query(
     `select a.state as attempt_state, e.state as event_state,
        (select count(*) from wallet_ledger_entry l where l.organization_id = a.organization_id

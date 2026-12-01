@@ -10,11 +10,13 @@ test("recovery API accepts only same-origin, bounded Owner actions and sends no-
   assert.match(route, /const MAX_BODY_BYTES = 8_192/);
   assert.match(route, /body\.action !== "resume" && body\.action !== "cancel"/);
   assert.match(route, /Cache-Control": "no-store"/);
+  assert.match(route, /LegalAcceptanceRequiredError/);
   assert.doesNotMatch(route, /sessionId|clientSecret/);
 
   const service = await source("src/server/wallet/topups.ts");
   const recovery = service.slice(service.indexOf("export async function recoverCustomerStripeWalletTopUp"), service.indexOf("export async function processVerifiedStripeEvent"));
   assert.match(recovery, /withOrganizationContext\(headers, organizationId/);
+  assert.match(recovery, /withProtectedOrganizationContext\(headers, organizationId/);
   assert.match(recovery, /if \(role !== "OWNER"\) throw new Error\("Forbidden"\)/);
   assert.match(recovery, /eq\(paymentAttempt\.organizationId, organizationId\)/);
   assert.match(recovery, /gphkm_customer_can_recover_stripe_topup/);
@@ -44,6 +46,9 @@ test("database cancellation serializes and late paid success opens Finance revie
   const finance = await source("src/db/migrations/0213_finance_resolution_for_canceled_paid_topup.sql");
   assert.match(finance, /jsonb_array_length\(snapshot_row\.facts->'disputes'\) <> 0/);
   assert.match(finance, /disputeBalanceNetMinor/);
+  const currentRefresh = await source("src/db/migrations/0215_require_latest_refresh_for_canceled_topup.sql");
+  assert.match(currentRefresh, /stripe_canceled_topup_decision_require_latest_refresh/);
+  assert.match(currentRefresh, /snapshot_refresh_id IS DISTINCT FROM latest_refresh_id/);
   const recoveryMigration = await source("src/db/migrations/0214_customer_wallet_topup_review_projection.sql");
   assert.match(recoveryMigration, /gphkm_customer_stripe_topup_review_open/);
 });

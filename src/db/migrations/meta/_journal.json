@@ -1506,6 +1506,13 @@
       "when": 1796169800000,
       "tag": "0214_customer_wallet_topup_review_projection",
       "breakpoints": true
+    },
+    {
+      "idx": 215,
+      "version": "7",
+      "when": 1796169900000,
+      "tag": "0215_require_latest_refresh_for_canceled_topup",
+      "breakpoints": true
     }
   ]
 }

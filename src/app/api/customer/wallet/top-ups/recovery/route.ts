@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { recoverCustomerStripeWalletTopUp } from "@/server/wallet/topups";
+import { LegalAcceptanceRequiredError } from "@/modules/legal/policy";
 
 const MAX_BODY_BYTES = 8_192;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -50,6 +51,7 @@ export async function POST(request: Request) {
     const message = error instanceof Error ? error.message : "";
     const status = message === "Unauthorized" ? 401
       : message === "Forbidden" ? 403
+        : error instanceof LegalAcceptanceRequiredError ? 409
         : message === "Invalid request" ? 400
           : message === "Top-up attempt unavailable" ? 404 : 500;
     return NextResponse.json({ error: status >= 500 ? "Wallet top-up could not be recovered. Contact support if this continues." : message }, {

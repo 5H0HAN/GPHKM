@@ -10,7 +10,7 @@ A customer can leave a hosted Checkout Session or lose browser state while its p
 
 ## Decision
 
-Any active Owner of the organization may resume or cancel its existing pending top-up. The server scopes the attempt to the selected organization and current Owner, retrieves the stored Checkout Session, and verifies its Session ID, payment mode, attempt metadata, exact amount, USD currency, and configured test/live mode. Resume returns the existing `client_secret` only for an open, unpaid, matching Session; it never creates a second Session.
+Any active Owner of the organization may resume or cancel its existing pending top-up. The server scopes the attempt to the selected organization and current Owner, retrieves the stored Checkout Session, and verifies its Session ID, payment mode, attempt metadata, exact amount, USD currency, and configured test/live mode. Resume returns the existing `client_secret` only for an open, unpaid, matching Session and after current Terms and Privacy acceptance is checked; it never creates a second Session. Cancellation remains available for a verified expired session even if new legal acceptance is pending.
 
 Cancellation is available only after Stripe confirms the exact Session has expired. If the Session is open, the server asks Stripe to expire it outside a database transaction and retrieves again after errors or ambiguous results. A narrow database command then obtains the organization wallet-risk lock, rechecks current Owner authority, the stored Session, active attempt state, payment identity, and provider-event absence, and records cancellation with an audit event. Any unresolved state keeps the one-open-top-up guard.
 
@@ -28,4 +28,4 @@ Normal settlement is performed by the verified Stripe webhook path. The only exc
 
 ## Verification
 
-Pure state-machine tests cover exact-session validation, resumable/open, processing/complete, expired, mismatched provider facts, and ambiguous expiry outcomes. Database integration checks cover Owner authorization, concurrent cancellation/webhook serialization, audit recording, and the late-paid-event reconciliation path.
+Pure state-machine tests cover exact-session validation, resumable/open, processing/complete, expired, mismatched provider facts, and ambiguous expiry outcomes. Database integration checks cover Owner authorization, concurrent cancellation/webhook serialization, stale Finance refresh rejection, audit recording, and the late-paid-event reconciliation path.

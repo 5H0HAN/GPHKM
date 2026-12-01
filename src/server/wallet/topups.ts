@@ -198,6 +198,9 @@ export async function recoverCustomerStripeWalletTopUp(
       catch { return { status: "REVIEW" as const }; }
     }
     if (inspected.status !== "RESUMABLE" || !inspected.clientSecret) return { status: inspected.status };
+    await withProtectedOrganizationContext(headers, organizationId, async (_tx, role) => {
+      if (role !== "OWNER") throw new Error("Forbidden");
+    });
     let publishableKey: string;
     try {
       publishableKey = requireStripeWalletPublishableKey(runtime);
