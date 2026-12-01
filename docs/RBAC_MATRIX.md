@@ -81,6 +81,7 @@ See the detailed packet lifecycle and reconciliation contract in [Supplier Email
 - An internal JSON export is a report/data export and is Super Admin-only.
 - An Admin may create the minimum-data fulfillment handoff for an assigned order item. Record actor, time, item, recipient/contact, and fields shared. Do not include customer name, account, or billing details.
 - Admin or Super Admin assigns/reassigns an order item to an active Admin; a Super Admin may also self-assign. Admin access to item content and handoff evidence requires current assignment; Super Admin access remains role-wide and audited. Assignment changes are audited.
+- Assigned Admin and Super Admin may view only the ordering customer's name/email, that order item's immutable commercial-source label and source-supplier assignment, and (when supplier-sourced) the current source-supplier name/primary contact on the fulfillment detail page. The read is assignment-checked and covered by the existing fulfillment-content audit. Finance and unassigned Admins receive no fields; this does not grant directory, billing, wallet, payment, sibling-item, or handoff sharing access.
 - Assigned Admin may approve a pre-handoff cancellation/refund only when it follows the disclosed item and writing-stage policy; the system computes the wallet credit. Finance/Super Admin approval is required for post-handoff exceptions, policy overrides, and manual adjustments.
 - Gross-profit reports and source-cost fields require Finance or Super Admin permission.
 - Internal report exports exclude customer names, briefs/content, credentials, and provider payment payloads.
@@ -101,6 +102,7 @@ See the detailed packet lifecycle and reconciliation contract in [Supplier Email
 | Customer-safe live listing fields | Allowed by entitlement | Yes | As needed | Yes |
 | Shared organization cart and its unfinished placement details | Active Owner and Member: read and edit | No | No | No |
 | Supplier identity and contacts | No | Yes for catalog/assigned fulfillment | No by default | Yes |
+| Ordering customer name/email, order-time source/supplier assignment, and current source-supplier contact | No | Assigned fulfillment only | No | Yes, audited |
 | Source rates and direct costs | No | No by default | Yes | Yes |
 | Customer brief/article | Owner: all org orders; Member: own orders | Assigned fulfillment only | No by default | Only for authorized support/security need |
 | Content-change requests and consent | Ordering Member only; Owner cannot consent for another Member | Assigned Admin review | No by default | Authorized access, audited |

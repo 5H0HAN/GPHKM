@@ -8,6 +8,7 @@ import { orderItemContentChangeEvent, orderItemContentVersion } from "@/db/chang
 import { staffAccount, user } from "@/db/schema";
 import { supplier, supplierContact } from "@/db/catalog-schema";
 import { customerMilestone, transitionItem, type ItemState } from "@/modules/fulfillment/workflow";
+import { projectFulfillmentPartyDetails } from "@/modules/fulfillment/party-details";
 import { contentReviewReasonOptions, customerStatusForFulfillmentTransition, fulfillmentFollowUpUpdate, fulfillmentReasonCodeForTransition, mayAssignFulfillment, mayReadFulfillmentContent, validateNextUpdate, validatePublicationUrl } from "@/modules/fulfillment/console";
 import { requireStaffAccess } from "@/server/auth/staff";
 import { appendAuditEvent } from "@/server/audit/append";
@@ -126,6 +127,24 @@ export async function getFulfillmentItem(headers: Headers, itemId: string) {
     }).from(customerOrderItem).innerJoin(customerOrder, eq(customerOrder.id, customerOrderItem.orderId))
       .where(eq(customerOrderItem.id, itemId)).limit(1);
     if (!item) throw new Error("Item unavailable");
+    const partyDetailsResult = await tx.execute(sql`select * from public.gphkm_staff_fulfillment_party_details(${itemId})`);
+    const partyDetailsRow = (partyDetailsResult as unknown as { rows?: Array<{
+      customer_name: string | null;
+      customer_email: string | null;
+      commercial_source: string | null;
+      source_supplier_name: string | null;
+      source_supplier_contact_name: string | null;
+      source_supplier_email: string | null;
+    }> }).rows?.[0];
+    if (!partyDetailsRow) throw new Error("Item unavailable");
+    const partyDetails = projectFulfillmentPartyDetails({
+      customerName: partyDetailsRow.customer_name,
+      customerEmail: partyDetailsRow.customer_email,
+      commercialSource: partyDetailsRow.commercial_source,
+      sourceSupplierName: partyDetailsRow.source_supplier_name,
+      sourceSupplierContactName: partyDetailsRow.source_supplier_contact_name,
+      sourceSupplierEmail: partyDetailsRow.source_supplier_email,
+    });
     const [writing] = item.writingSelected ? await tx.select({
       state: orderItemWriting.state, firstDraftText: orderItemWriting.firstDraftText,
       revisionRequestText: orderItemWriting.revisionRequestText, finalDraftText: orderItemWriting.finalDraftText,
@@ -204,7 +223,7 @@ export async function getFulfillmentItem(headers: Headers, itemId: string) {
       articleText: currentContent.articleText ?? item.articleText,
       instructions: currentContent.instructions,
     } : item;
-    return { fulfillment, item: effectiveItem, writing: writing ?? null, supplier: supplierRow ?? null,
+    return { fulfillment, item: effectiveItem, partyDetails, writing: writing ?? null, supplier: supplierRow ?? null,
       currentPacket: currentPacketRow ? {
         id: currentPacketRow.id, version: currentPacketRow.version,
         attemptType: currentPacketRow.attemptType, attemptState: currentPacketRow.attemptState,
