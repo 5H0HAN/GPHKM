@@ -119,6 +119,7 @@ jobs:
           npm run db:check-import-apply:local
           npm run db:check-content-race:local
           npm run db:check-supplier-recovery:local
+          npm run db:check-wallet-topup-recovery:local
           npm run db:check-recipient-reconsent:local
       - name: Prepare isolated staging-seed database
         shell: bash
