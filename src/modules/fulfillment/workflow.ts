@@ -451,6 +451,12 @@ export function assertCompletePacketReplacement(priorItemIds: readonly string[],
   }
 }
 
+export function assertNoUnresolvedProviderEvents(attemptIds: ReadonlySet<string>, events: readonly { attemptId: string | null; state: string }[]): void {
+  if (events.some((event) => event.attemptId !== null && attemptIds.has(event.attemptId) && event.state === "RECONCILIATION_REQUIRED")) {
+    throw new Error("A provider event conflicts with this send history; resolve it before another provider send");
+  }
+}
+
 export function mayStartManualPacketHandoff(items: readonly { state: string; handedOffAt: Date | null; workStartedAt: Date | null }[], hasResendReason: boolean): boolean {
   if (!items.length) return false;
   const firstHandoff = items.every((item) => item.state === "HANDOFF_PENDING" && !item.handedOffAt && !item.workStartedAt);
@@ -526,10 +532,18 @@ export function markProviderDelivered(input: { attempt: PacketAttempt; delivered
   return Object.freeze({ ...input.attempt, state: "DELIVERED", deliveredAt: input.deliveredAt, providerReference: input.providerReference, ...(input.attempt.state === "UNKNOWN" ? { resolvedAt: input.deliveredAt } : {}) });
 }
 
-export function resolveUnknownAttempt(input: { attempt: PacketAttempt; outcome: "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED"; actorId: string; actorRole: StaffRole; at: string; reason: string; providerReference?: string; providerAcceptedAt?: string }): PacketAttempt {
+export function resolveUnknownAttempt(input: { attempt: PacketAttempt; outcome: "ACCEPTED" | "DELIVERY_ISSUE" | "RECONCILED_FAILED"; actorId: string; actorRole: StaffRole; at: string; reason: string; providerReference?: string; providerAcceptedAt?: string; providerEvidenceReference?: string; providerCheckWindow?: string; confirmProviderOutcome?: boolean; confirmProviderNotAccepted?: boolean }): PacketAttempt {
+  if (!(["ACCEPTED", "DELIVERY_ISSUE", "RECONCILED_FAILED"] as string[]).includes(input.outcome)) throw new Error("Unknown provider outcome");
   if (input.attempt.state !== "UNKNOWN" || !input.actorId.trim() || !input.reason.trim() || (input.actorRole !== "ADMIN" && input.actorRole !== "SUPER_ADMIN")) throw new Error("Unknown outcome reconciliation requires an authorized recorded decision");
+  if (!input.confirmProviderOutcome) throw new Error("Provider outcome review confirmation is required");
+  if (input.outcome === "RECONCILED_FAILED" && input.actorRole !== "SUPER_ADMIN") throw new Error("Only a Super Admin may confirm that a provider did not accept an ambiguous send");
+  if (input.outcome === "RECONCILED_FAILED" && (!input.confirmProviderNotAccepted
+    || !input.providerEvidenceReference?.trim() || input.providerEvidenceReference.length > 320
+    || !input.providerCheckWindow?.trim() || input.providerCheckWindow.length > 160)) {
+    throw new Error("A provider evidence reference, checked time window, and explicit non-acceptance confirmation are required");
+  }
   if ((input.outcome === "ACCEPTED" || input.outcome === "DELIVERY_ISSUE")
-    && (!input.providerReference?.trim() || !input.providerAcceptedAt || !Number.isFinite(Date.parse(input.providerAcceptedAt)))) {
+    && (!input.providerReference?.trim() || !input.providerAcceptedAt || !parseExplicitInstant(input.providerAcceptedAt))) {
     throw new Error("Provider acceptance evidence requires a message reference and acceptance time");
   }
   return Object.freeze({ ...input.attempt, state: input.outcome, resolvedAt: input.at, ...(input.providerReference ? { providerReference: input.providerReference } : {}), ...(input.providerAcceptedAt ? { acceptedAt: input.providerAcceptedAt } : {}) });

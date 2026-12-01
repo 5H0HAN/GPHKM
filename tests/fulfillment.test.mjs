@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { inflateSync } from "node:zlib";
+import { PDFDocument, PDFName, PDFDict, PDFHexString } from "pdf-lib";
 import { readFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
@@ -12,6 +13,7 @@ import {
   acknowledgementFollowUpAt,
   assertPacketActionable,
   assertCompletePacketReplacement,
+  assertNoUnresolvedProviderEvents,
   buildSupplierPacket,
   legacySupplierPacketHash,
   confirmManualSupplierReceipt,
@@ -30,6 +32,7 @@ import {
   recordManualHandoffCutoff,
   renderSupplierEmail,
   resolveUnknownAttempt,
+  supplierShareContentHash,
   startPacketAttempt,
   supplierDeliveryProjection,
   transitionItem,
@@ -47,6 +50,7 @@ import {
 import { readBoundedUtf8Body } from "../src/modules/fulfillment/webhook-body.ts";
 
 const packetService = await readFile(new URL("../src/server/fulfillment/packets.ts", import.meta.url), "utf8");
+const packetActions = await readFile(new URL("../src/app/staff/(console)/fulfillment/packets/actions.ts", import.meta.url), "utf8");
 
 test("supplier packet reconciliation correlates nested checks to the outer attempt", () => {
   assert.match(packetService, /newer_export\.packet_id = public\.supplier_packet_attempt\.packet_id/);
@@ -56,6 +60,8 @@ test("supplier packet reconciliation correlates nested checks to the outer attem
   assert.match(packetService, /acknowledgement\.packet_id = public\.supplier_packet_attempt\.packet_id/);
   assert.match(packetService, /newer_follow_up\.packet_id = public\.supplier_packet_attempt\.packet_id/);
   assert.match(packetService, /pi\.packet_id = public\.supplier_packet_attempt\.packet_id/);
+  assert.match(packetService, /assertNoUnresolvedProviderEvents\(sendAttemptIds, unresolvedEvents\)/);
+  assert.match(packetActions, /\["ACCEPTED", "DELIVERY_ISSUE", "RECONCILED_FAILED"\] as string\[\]\)\.includes\(outcome\)/);
 });
 
 test("supplier webhook body reader enforces a hard streaming byte cap", async () => {
@@ -184,6 +190,14 @@ test("packet builder groups one order, organization, and supplier; consent binds
   assert.throws(() => buildSupplierPacket(packetInput({ createdByRole: "FINANCE" })), /cannot prepare supplier packets/);
 });
 
+test("one supplier can receive multiple items together while different orders stay separate", () => {
+  const first = packetInput().items[0];
+  const second = { ...first, orderItemId: "item_02", reference: "GPH-ITEM-02" };
+  const grouped = buildSupplierPacket(packetInput({ items: [first, second] }));
+  assert.equal(grouped.items.length, 2);
+  assert.throws(() => buildSupplierPacket(packetInput({ items: [first, { ...second, orderId: "order_02" }] })), /one organization, order, and supplier/);
+});
+
 test("legacy supplier packet snapshots keep their millisecond consent timestamp hash", () => {
   const packet = buildSupplierPacket(packetInput({ items: [{
     ...packetInput().items[0],
@@ -243,7 +257,12 @@ test("supplier EML contains minimal body, encodes body, and blocks ambiguous res
 
   const sending = { id: "attempt_1", packetId: packet.id, packetVersion: 1, actorId: "admin_a", recipient: packet.recipient, state: "SENDING", createdAt: now };
   assert.throws(() => mayStartSend({ packet, attempts: [markUnknownAttempt(sending, now)], actorRole: "ADMIN", actorId: "admin_a", revalidatedPacketHash: packet.contentHash, currentRecipient: packet.recipient }), /Resolve the current send outcome/);
-  const failed = resolveUnknownAttempt({ attempt: markUnknownAttempt(sending, now), outcome: "RECONCILED_FAILED", actorId: "admin_a", actorRole: "ADMIN", at: now, reason: "Provider confirms no message was accepted" });
+  const unknown = markUnknownAttempt(sending, now);
+  assert.throws(() => resolveUnknownAttempt({ attempt: unknown, outcome: "DELIVERED", actorId: "super_a", actorRole: "SUPER_ADMIN", at: now, reason: "Forged state" }), /Unknown provider outcome/);
+  assert.throws(() => resolveUnknownAttempt({ attempt: unknown, outcome: "ACCEPTED", actorId: "admin_a", actorRole: "ADMIN", at: now, reason: "Provider confirms acceptance", providerReference: "email_123", providerAcceptedAt: "2026-10-31T00:00", confirmProviderOutcome: true }), /Provider acceptance evidence/);
+  assert.throws(() => resolveUnknownAttempt({ attempt: unknown, outcome: "RECONCILED_FAILED", actorId: "admin_a", actorRole: "ADMIN", at: now, reason: "Provider confirms no message was accepted", providerEvidenceReference: "resend-search-42", confirmProviderOutcome: true, confirmProviderNotAccepted: true }), /Super Admin/);
+  assert.throws(() => resolveUnknownAttempt({ attempt: unknown, outcome: "RECONCILED_FAILED", actorId: "super_a", actorRole: "SUPER_ADMIN", at: now, reason: "Provider confirms no message was accepted", confirmProviderOutcome: true }), /provider evidence reference/);
+  const failed = resolveUnknownAttempt({ attempt: unknown, outcome: "RECONCILED_FAILED", actorId: "super_a", actorRole: "SUPER_ADMIN", at: now, reason: "Provider confirms no message was accepted", providerEvidenceReference: "resend-search-42", providerCheckWindow: "2026-10-31T00:00Z/2026-10-31T00:10Z", confirmProviderOutcome: true, confirmProviderNotAccepted: true });
   assert.throws(() => mayStartSend({ packet, attempts: [failed], actorRole: "ADMIN", actorId: "admin_a", revalidatedPacketHash: packet.contentHash, currentRecipient: packet.recipient }), /deliberate resend reason/);
   assert.doesNotThrow(() => mayStartSend({ packet, attempts: [failed], actorRole: "ADMIN", actorId: "admin_a", revalidatedPacketHash: packet.contentHash, currentRecipient: packet.recipient, deliberateResend: true, resendReason: "Provider reconciliation confirms no send" }));
   const manualFallback = { id: "manual_attempt_1", packetId: packet.id, packetVersion: packet.version, actorId: "admin_a", recipient: packet.recipient, state: "MANUAL_SENT", createdAt: "2026-10-31T00:00:01.000Z" };
@@ -251,6 +270,36 @@ test("supplier EML contains minimal body, encodes body, and blocks ambiguous res
     "a later manual record does not hide an unresolved provider attempt");
   assert.doesNotThrow(() => mayStartSend({ packet, attempts: [{ ...markUnknownAttempt(sending, now), packetVersion: packet.version - 1 }], actorRole: "ADMIN", actorId: "admin_a", revalidatedPacketHash: packet.contentHash, currentRecipient: packet.recipient }),
     "unresolved attempts from older packet versions do not block the current packet");
+});
+
+test("supplier EML decodes customer formatting and links as safe MIME alternatives", () => {
+  const article = JSON.stringify({ type: "doc", content: [
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Experience" }] },
+    { type: "paragraph", content: [
+      { type: "text", text: "Bold " , marks: [{ type: "bold" }] },
+      { type: "text", text: "Company Name", marks: [{ type: "italic" }, { type: "link", attrs: { href: "https://example.org/company?src=resume&view=full" } }] },
+      { type: "text", text: " <script>alert(1)</script> Café" },
+    ] },
+    { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "First item" }] }] }] },
+  ] });
+  const input = packetInput();
+  const item = { ...input.items[0], article };
+  item.consent = { ...item.consent, contentHash: supplierShareContentHash(item) };
+  const rendered = renderSupplierEmail(buildSupplierPacket({ ...input, items: [item] }), 2_000_000);
+  const htmlBody = rendered.eml.match(/Content-Type: text\/html; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)\r\n--gphkm_[^\r\n]+_alt--/);
+  const textBody = rendered.eml.match(/Content-Type: text\/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+)\r\n--gphkm_[^\r\n]+_alt\r\n/);
+  assert.ok(htmlBody, "actual EML should contain a decodable HTML alternative");
+  assert.ok(textBody, "actual EML should contain a decodable plain-text alternative");
+  const html = Buffer.from(htmlBody[1].replace(/\r?\n/g, ""), "base64").toString("utf8");
+  const text = Buffer.from(textBody[1].replace(/\r?\n/g, ""), "base64").toString("utf8");
+  assert.match(html, /<h2>Experience<\/h2>/);
+  assert.match(html, /<strong>Bold <\/strong>/);
+  assert.match(html, /<a href="https:\/\/example\.org\/company\?src=resume&amp;view=full" target="_blank" rel="noopener noreferrer"><em>Company Name<\/em><\/a>/);
+  assert.match(html, /<li><p>First item<\/p><\/li>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<script>/i);
+  assert.match(text, /Company Name \(https:\/\/example\.org\/company\?src=resume&view=full\)/);
+  assert.match(text, /Café/);
 });
 
 test("supplier PDF and email renderers receive an allowlisted delivery projection", async () => {
@@ -291,6 +340,34 @@ test("packet PDF preserves supported text and rejects unsupported characters wit
   const unsupported = { ...packet, items: [{ ...packet.items[0], anchorText: "বাংলা" }] };
   await assert.rejects(buildSupplierPacketPdf(unsupported), /cannot preserve all packet text/);
   assert.match(renderSupplierEmail(unsupported, 1024 * 1024).text, /বাংলা/);
+});
+
+test("supplier PDF keeps rich text styling and a clickable URI annotation", async () => {
+  const input = packetInput();
+  const article = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: "Bold phrase", marks: [{ type: "bold" }, { type: "link", attrs: { href: "https://example.org/resume?source=pdf" } }] },
+  ] }] });
+  const item = { ...input.items[0], article };
+  item.consent = { ...item.consent, contentHash: supplierShareContentHash(item) };
+  const packet = buildSupplierPacket({ ...input, items: [item] });
+  const bytes = Buffer.from(await buildSupplierPacketPdf(packet));
+  const raw = bytes.toString("latin1");
+  assert.match(raw, /\/Subtype \/Link/);
+  const document = await PDFDocument.load(bytes);
+  const annotations = document.getPages()[0].node.Annots();
+  assert.ok(annotations?.size(), "PDF should expose link annotations in its page structure");
+  const annotation = document.context.lookup(annotations.get(0), PDFDict);
+  assert.equal(annotation.lookup(PDFName.of("Subtype"), PDFName).toString(), "/Link");
+  const action = document.context.lookup(annotation.lookup(PDFName.of("A")), PDFDict);
+  const uri = action.lookup(PDFName.of("URI"), PDFHexString).decodeText();
+  assert.equal(uri, "https://example.org/resume?source=pdf");
+  const stream = raw.match(/stream\r?\n([\s\S]*?)\r?\nendstream/);
+  assert.ok(stream);
+  const operators = inflateSync(Buffer.from(stream[1], "latin1")).toString("latin1");
+  assert.match(operators, /\/Helvetica-Bold/);
+  const decodedText = operators.replace(/<([\da-f]+)> Tj/gi, (_match, hex) => Buffer.from(hex, "hex").toString("latin1"));
+  assert.match(decodedText, /Bold/);
+  assert.match(decodedText, /phrase/);
 });
 
 test("send authorization rechecks recipient and reviewed packet version; provider timeout blocks cancellation", () => {
@@ -339,6 +416,27 @@ test("packet replacements include every item from the old packet and manual rese
   assert.equal(mayStartManualPacketHandoff(acceptedCutoff, true), true,
     "an audited manual fallback can proceed while provider delivery remains pending");
   assert.equal(mayStartManualPacketHandoff([], true), false);
+});
+
+test("late or conflicting provider events keep provider retries blocked", () => {
+  const attempts = new Set(["attempt_1"]);
+  assert.doesNotThrow(() => assertNoUnresolvedProviderEvents(attempts, [{ attemptId: "attempt_2", state: "RECONCILIATION_REQUIRED" }]));
+  assert.throws(() => assertNoUnresolvedProviderEvents(attempts, [{ attemptId: "attempt_1", state: "RECONCILIATION_REQUIRED" }]), /conflicts with this send history/);
+  assert.doesNotThrow(() => assertNoUnresolvedProviderEvents(attempts, [{ attemptId: "attempt_1", state: "PROCESSED" }]));
+});
+
+test("packet detail hides exports after the handoff cutoff while server guards remain authoritative", async () => {
+  const packetDetail = await readFile(new URL("../src/app/staff/(console)/fulfillment/packets/[packetId]/page.tsx", import.meta.url), "utf8");
+  const fallbackMigration = await readFile(new URL("../src/db/migrations/0211_export_during_reserved_manual_fallback.sql", import.meta.url), "utf8");
+  const detailService = packetService.slice(packetService.indexOf("export async function getSupplierPacket"), packetService.indexOf("export async function recordSupplierAcknowledgement"));
+  assert.match(detailService, /lockPacketItemRows\(tx, jsonPacket\(row\.packet\)\)/);
+  assert.match(detailService, /hasHandoffCutoff: fulfillmentRows\.some\(\(item\) => item\.handedOffAt !== null\)/);
+  assert.match(packetDetail, /manualFallbackExportReady = Boolean\(manualPending && providerOutcomePending && !recipientReconsentRetry\)/);
+  assert.match(packetDetail, /data\.hasHandoffCutoff && !manualFallbackExportReady \? <p className=\{styles\.warning\}/);
+  assert.match(packetDetail, /data\.hasUnresolvedSupplierFailure \? <p className=\{styles\.warning\}/);
+  assert.match(packetService, /loadCurrentPacket\(tx, row, \{ blockUnresolvedSupplierFailure: true \}\)/);
+  assert.match(fallbackMigration, /NEW\.type IN \('MANUAL_SEND','EML_EXPORT','PDF_EXPORT'\) AND NOT retry_eligible/);
+  assert.match(fallbackMigration, /NEW\.type IN \('EML_EXPORT','PDF_EXPORT'\)[\s\S]*reservation\.type = 'MANUAL_SEND' AND reservation\.state = 'SENDING'/);
 });
 
 test("manual fallback can proceed during a pending provider outcome, but provider retry stays blocked", async () => {

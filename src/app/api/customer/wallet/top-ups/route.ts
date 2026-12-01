@@ -5,6 +5,16 @@ import { logSafeFailure } from "@/server/observability/safe-log";
 
 const MAX_BODY_BYTES = 16_384;
 
+function isOpenTopUpConflict(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < 4 && current && typeof current === "object"; depth += 1) {
+    const details = current as Record<string, unknown>;
+    if (details.constraint === "payment_attempt_one_open_topup_per_org") return true;
+    current = details.cause;
+  }
+  return false;
+}
+
 async function readBoundedJson(request: Request): Promise<unknown> {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) throw new Error("Invalid request");
   const lengthHeader = request.headers.get("content-length");
@@ -56,16 +66,18 @@ export async function POST(request: Request) {
     const status = message === "Unauthorized" ? 401
       : message === "Forbidden" || message.includes("Only an organization Owner") ? 403
       : message.includes("test mode") || message.includes("not configured") || message.includes("launch gates") || message.includes("temporarily unavailable") ? 503
-        : message.includes("requires reconciliation") || message.includes("idempotency") || message.includes("outcome is unclear") || code === "23505" ? 409
+        : isOpenTopUpConflict(error) || message.includes("requires reconciliation") || message.includes("idempotency") || message.includes("outcome is unclear") || code === "23505" ? 409
           : message === "Invalid request" || message === "Invalid idempotency key" || message.includes("USD amount") ? 400 : 500;
     const requestId = status >= 500 ? randomUUID() : null;
     if (requestId) logSafeFailure("customer_wallet_topup_failed", error, requestId, { organizationId: requestedOrganizationId });
+    const existingTopUp = isOpenTopUpConflict(error);
     const userMessage = status === 403 ? "Only an organization Owner can add wallet funds."
       : status === 401 ? "Sign in again to continue."
       : status === 503 ? "Wallet funding is temporarily unavailable."
+        : existingTopUp ? "A wallet top-up is already in progress for this organization. Check wallet activity or contact support before starting another."
         : status === 409 ? "This top-up needs review before it can continue."
           : status === 500 ? `Wallet funding could not be completed. Contact support with reference ${requestId}.`
             : "Top-up details could not be accepted. Check the amount and try again.";
-    return NextResponse.json({ error: userMessage }, { status, headers: { "Cache-Control": "no-store", ...(requestId ? { "X-Request-ID": requestId } : {}) } });
+    return NextResponse.json({ error: userMessage, ...(existingTopUp ? { code: "TOPUP_ALREADY_IN_PROGRESS" } : {}) }, { status, headers: { "Cache-Control": "no-store", ...(requestId ? { "X-Request-ID": requestId } : {}) } });
   }
 }

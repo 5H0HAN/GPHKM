@@ -2643,9 +2643,112 @@ try {
   assert.deepEqual(resendTableAccess.rows[0], { notification_select: false, stripe_execute: false, stripe_attach: false },
     "Resend role has no notification table access and cannot call Stripe wallet commands");
   await migration.query("RESET ROLE");
-  // The mail callback fixture used the original, consented recipient. Restore
-  // the fixture's accepted replacement route for the separate Finance scope
-  // assertions below; no second packet attempt uses this changed route.
+  phase = "proving unresolved late supplier delivery evidence blocks cancellation and refunds";
+  const lateEventOrderDebit = randomUUID();
+  await migration.query(
+    `insert into wallet_ledger_entry (id, organization_id, actor_user_id, kind, delta_minor, currency,
+       operation, idempotency_key, related_type, related_id, reason_code)
+     values ($1, $2, $3, 'ORDER_DEBIT', -1000, 'USD', 'RLS_SMOKE_LATE_EVENT_ORDER', $4,
+       'CUSTOMER_ORDER', $5, 'ORDER_CHECKOUT')`,
+    [lateEventOrderDebit, organizationB, userB, `late-event-order-${suffix}`, ownerOrderB],
+  );
+  await migration.query("update customer_order set checkout_state = 'PAID', paid_ledger_entry_id = $2 where id = $1",
+    [ownerOrderB, lateEventOrderDebit]);
+  await migration.query("ALTER TABLE public.supplier_packet_attempt DISABLE TRIGGER ALL");
+  await migration.query("update supplier_packet_attempt set state = 'RECONCILED_FAILED', updated_at = now() where id = $1", [resendPacketAttemptId]);
+  await migration.query("ALTER TABLE public.supplier_packet_attempt ENABLE TRIGGER ALL");
+  await migration.query("ALTER TABLE public.order_item_fulfillment DISABLE TRIGGER ALL");
+  await migration.query(
+    `update order_item_fulfillment set state = 'READY_FOR_HANDOFF', state_before_cancellation = null,
+       handed_off_at = null, work_started_at = null, assigned_admin_id = $2, updated_at = now()
+     where order_item_id = $1`, [orderItemFixtureTwo, superAdminA],
+  );
+  await migration.query("ALTER TABLE public.order_item_fulfillment ENABLE TRIGGER ALL");
+  const cancellationAllowedBeforeLateEvent = await migration.query<{ allowed: boolean }>(
+    `select public.gphkm_customer_can_request_item_cancellation($1, $2, $3) as allowed,
+      public.gphkm_customer_can_read_order_item($1, $2, $3) as can_read,
+      (select o.checkout_state from customer_order_item i join customer_order o on o.id = i.order_id where i.id = $1) as checkout_state,
+      (select f.state from order_item_fulfillment f where f.order_item_id = $1) as fulfillment_state,
+      (select a.state from supplier_packet_item pi join supplier_packet_attempt a on a.packet_id = pi.packet_id where pi.order_item_id = $1 order by a.created_at desc limit 1) as attempt_state,
+      public.gphkm_supplier_packet_has_unresolved_provider_event($1) as unresolved_provider_event,
+      exists(select 1 from order_item_content_change_request r join lateral (select e.event_type from order_item_content_change_event e where e.request_id = r.id order by e.created_at desc, e.id desc limit 1) latest on true where r.order_item_id = $1 and latest.event_type in ('REQUESTED','APPROVED')) as has_open_content_request`,
+    [orderItemFixtureTwo, userB, organizationB],
+  );
+  assert.equal(cancellationAllowedBeforeLateEvent.rows[0]?.allowed, true,
+    `the isolated failed attempt is eligible for cancellation until contradictory provider evidence arrives: ${JSON.stringify(cancellationAllowedBeforeLateEvent.rows[0])}`);
+  const lateProviderEventId = `late-delivery-${suffix}`;
+  const lateProviderEmailId = `late-email-${suffix}`;
+  await migration.query("SET LOCAL ROLE gphkm_resend_webhook");
+  await migration.query(`select set_config('app.resend_webhook_verified', 'true', true),
+    set_config('app.resend_webhook_event_id', $1, true), set_config('app.resend_webhook_email_id', $2, true),
+    set_config('app.resend_webhook_attempt_id', $3, true)`, [lateProviderEventId, lateProviderEmailId, resendPacketAttemptId]);
+  await migration.query(
+    `insert into supplier_packet_provider_event (id, provider_event_id, provider_email_id, attempt_id, event_type, payload_hash, state, processed_at)
+     values ($1, $2, $3, $4, 'email.delivered', repeat('9',64), 'RECONCILIATION_REQUIRED', null)`,
+    [randomUUID(), lateProviderEventId, lateProviderEmailId, resendPacketAttemptId],
+  );
+  await migration.query("RESET ROLE");
+  await migration.query("SET LOCAL ROLE gphkm_runtime");
+  await migration.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [userB, organizationB]);
+  const cancellationAllowedAfterLateEvent = await migration.query<{ allowed: boolean }>(
+    "select public.gphkm_customer_can_request_item_cancellation($1, $2, $3) as allowed",
+    [orderItemFixtureTwo, userB, organizationB],
+  );
+  assert.equal(cancellationAllowedAfterLateEvent.rows[0]?.allowed, false,
+    "unresolved late delivery evidence closes cancellation eligibility even when the attempt was marked failed");
+  await expectPermissionDenied(migration, "cancellation request after late contradictory delivery evidence", () => migration.query(
+    "select public.gphkm_request_order_item_cancellation($1, $2, $3, $4, $5)",
+    [orderItemFixtureTwo, randomUUID(), `cancel-late-event-${suffix}`, "9".repeat(64), "synthetic late provider evidence check"],
+  ));
+  await migration.query("RESET ROLE");
+  const lateEventCancellationRequest = randomUUID();
+  await migration.query("ALTER TABLE public.order_item_fulfillment DISABLE TRIGGER order_item_fulfillment_block_unresolved_provider_event_cancellation");
+  await migration.query(
+    `update order_item_fulfillment set state = 'CANCELLATION_REQUESTED', state_before_cancellation = 'READY_FOR_HANDOFF'
+      where order_item_id = $1`, [orderItemFixtureTwo],
+  );
+  await migration.query(
+    `insert into order_item_cancellation_request (id, organization_id, order_id, order_item_id, requested_by_user_id, reason, idempotency_key, request_hash)
+     values ($1, $2, $3, $4, $5, 'Synthetic request predating late provider event', $6, repeat('a',64))`,
+    [lateEventCancellationRequest, organizationB, ownerOrderB, orderItemFixtureTwo, userB, `late-decision-${suffix}`],
+  );
+  await migration.query("ALTER TABLE public.order_item_fulfillment ENABLE TRIGGER order_item_fulfillment_block_unresolved_provider_event_cancellation");
+  await migration.query("SET LOCAL ROLE gphkm_runtime");
+  await migration.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', '', true)", [superAdminA]);
+  await migration.query("select public.gphkm_assign_fulfillment_item($1, $2)", [orderItemFixtureTwo, adminA]);
+  await migration.query("RESET ROLE");
+  await migration.query("SET LOCAL ROLE gphkm_runtime");
+  await migration.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', '', true)", [adminA]);
+  await expectPermissionDenied(migration, "refund approval after late contradictory delivery evidence", () => migration.query(
+    "select * from public.gphkm_decide_order_item_cancellation($1, 'APPROVED', 'Synthetic late-event refund review')",
+    [lateEventCancellationRequest],
+  ));
+  await expectPermissionDenied(migration, "ordinary Admin cancellation denial after late contradictory delivery evidence", () => migration.query(
+    "select * from public.gphkm_decide_order_item_cancellation($1, 'DENIED', 'Synthetic late-event cancellation review')",
+    [lateEventCancellationRequest],
+  ));
+  await migration.query("RESET ROLE");
+  await migration.query("SET LOCAL ROLE gphkm_runtime");
+  await migration.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', '', true)", [superAdminA]);
+  await migration.query(
+    "select * from public.gphkm_decide_order_item_cancellation($1, 'DENIED', 'Provider dashboard evidence needs separate review; keep the order active')",
+    [lateEventCancellationRequest],
+  );
+  await migration.query("select public.gphkm_assign_fulfillment_item($1, $2)", [orderItemFixtureTwo, superAdminA]);
+  await migration.query("RESET ROLE");
+  const lateEventRefundCount = await migration.query<{ count: number; state: string; fulfillment_state: string }>(
+    `select (select count(*)::int from wallet_ledger_entry where operation = 'ITEM_CANCELLATION_REFUND' and related_id = $1) as count,
+       (select state from order_item_cancellation_request where id = $1) as state,
+       (select state from order_item_fulfillment where order_item_id = $2) as fulfillment_state`,
+    [lateEventCancellationRequest, orderItemFixtureTwo],
+  );
+  assert.deepEqual(lateEventRefundCount.rows[0], { count: 0, state: "DENIED", fulfillment_state: "READY_FOR_HANDOFF" },
+    "late delivery evidence denies automatic refund approval while allowing an audited Super Admin denial to restore the item without a refund");
+  const lateProviderEventState = await migration.query<{ state: string }>(
+    "select state from supplier_packet_provider_event where provider_event_id = $1", [lateProviderEventId],
+  );
+  assert.deepEqual(lateProviderEventState.rows, [{ state: "RECONCILIATION_REQUIRED" }],
+    "Super Admin cancellation denial does not alter unresolved provider evidence");
   await migration.query("update order_item_fulfillment_supplier set supplier_id = $2 where order_item_id = $1",
     [orderItemFixtureTwo, supplierOtherFixture]);
   phase = "checking supplier identity consistency on order financial snapshots";

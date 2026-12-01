@@ -39,6 +39,19 @@ test("database boundary locks the item, enforces handoff cutoffs, and posts a le
   assert.match(migration, /public\.gphkm_staff_can_read_order_item/);
 });
 
+test("unresolved supplier provider events block customer cancellation and staff decisions in PostgreSQL", async () => {
+  const migration = await readFile(new URL("../src/db/migrations/0209_block_cancellation_on_unresolved_supplier_events.sql", import.meta.url), "utf8");
+  assert.match(migration, /supplier_packet_item packet_item[\s\S]*?JOIN public\.supplier_packet_attempt attempt[\s\S]*?JOIN public\.supplier_packet_provider_event provider_event/);
+  assert.match(migration, /provider_event\.state = 'RECONCILIATION_REQUIRED'/);
+  assert.match(migration, /gphkm_customer_can_request_item_cancellation[\s\S]*?gphkm_supplier_packet_has_unresolved_provider_event/);
+  assert.match(migration, /CREATE TRIGGER order_item_fulfillment_block_unresolved_provider_event_cancellation/);
+  assert.match(migration, /CREATE TRIGGER order_item_cancellation_block_unresolved_provider_event_decision/);
+  const override = await readFile(new URL("../src/db/migrations/0210_superadmin_unresolved_cancellation_denial.sql", import.meta.url), "utf8");
+  assert.match(override, /NEW\.state = 'DENIED'[\s\S]*?gphkm_is_active_staff\(actor_id, 'SUPER_ADMIN'\)/);
+  const smoke = await readFile(new URL("../scripts/check-local-rls.ts", import.meta.url), "utf8");
+  assert.match(smoke, /proving unresolved late supplier delivery evidence blocks cancellation and refunds/);
+});
+
 test("staff cancellation review queue is paginated under the refund approval role", async () => {
   const service = await readFile(new URL("../src/server/orders/cancellation.ts", import.meta.url), "utf8");
   const page = await readFile(new URL("../src/app/staff/(console)/support/cancellations.tsx", import.meta.url), "utf8");
