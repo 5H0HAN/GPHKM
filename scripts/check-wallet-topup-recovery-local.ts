@@ -9,7 +9,8 @@ function localUrl(value: string | undefined, role: string) {
   const url = new URL(value);
   if (!(url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]")
       || !["postgres:", "postgresql:"].includes(url.protocol)
-      || decodeURIComponent(url.username) !== role || url.pathname !== "/gphkm") {
+      || decodeURIComponent(url.username) !== role || url.pathname !== "/gphkm"
+      || url.search !== "" || url.hash !== "") {
     throw new Error("Wallet top-up recovery check is restricted to the local GPHKM database and expected role");
   }
   return url;
@@ -182,10 +183,15 @@ try {
   );
   if (raceResult.rows[0]?.attempt_state === "SETTLED") {
     assert.equal(cancelWebhookRace[0]?.status, "rejected", "cancellation cannot override a webhook that settled first");
+    assert.equal(cancelWebhookRace[0]?.status === "rejected" && typeof cancelWebhookRace[0].reason === "object"
+      && cancelWebhookRace[0].reason !== null && "code" in cancelWebhookRace[0].reason
+      ? cancelWebhookRace[0].reason.code : null, "23514", "settled attempts are rejected by the database cancellation guard");
     assert.equal(raceResult.rows[0]?.event_state, "PROCESSED");
     assert.equal(Number(raceResult.rows[0]?.credits), 1);
   } else {
     assert.equal(cancelWebhookRace[0]?.status, "fulfilled", "cancellation may win before the paid webhook");
+    assert.equal(cancelWebhookRace[0]?.status === "fulfilled" ? cancelWebhookRace[0].value : null,
+      "CANCELED", "a successful race cancellation must return the canonical canceled result");
     assert.equal(raceResult.rows[0]?.attempt_state, "CANCELED");
     assert.equal(raceResult.rows[0]?.event_state, "RECONCILIATION_REQUIRED");
     assert.equal(Number(raceResult.rows[0]?.credits), 0);
@@ -210,6 +216,8 @@ try {
   assert.equal(evidence.rows[0]?.event_state, "RECONCILIATION_REQUIRED");
   assert.equal(evidence.rows[0]?.has_open_case, true);
   assert.equal(Number(evidence.rows[0]?.credits), 0, "late paid webhooks do not silently credit a canceled attempt");
+  assert.equal(await cancelAs(runtime, ownerId, organizationId, attemptId, sessionId), "REVIEW",
+    "a repeated cancellation reports newly arrived provider evidence as under review");
   await runtime.query("begin");
   await runtime.query("select set_config('app.user_id', $1, true), set_config('app.organization_id', $2, true)", [ownerId, organizationId]);
   const customerReview = await runtime.query<{ review_open: boolean }>(
@@ -287,6 +295,11 @@ try {
   await setup.query("insert into stripe_finance_refresh (id, payment_attempt_id, actor_user_id, started_at) values ($1, $2, $3, clock_timestamp() + interval '2 seconds')",
     [newerRefreshId, attemptId, financeId]);
   await assert.rejects(() => resolveAsFinance(runtime, snapshotId), (error: unknown) =>
+    typeof error === "object" && error !== null && "code" in error && error.code === "23514");
+  const missingTimestampSnapshotId = randomUUID();
+  await setup.query("insert into stripe_finance_snapshot (id, payment_attempt_id, actor_user_id, facts, payload_hash, complete) values ($1, $2, $3, $4::jsonb, $5, true)",
+    [missingTimestampSnapshotId, attemptId, financeId, JSON.stringify({ ...snapshotFacts, refreshId: newerRefreshId, refreshedAt: null }), hash]);
+  await assert.rejects(() => resolveAsFinance(runtime, missingTimestampSnapshotId), (error: unknown) =>
     typeof error === "object" && error !== null && "code" in error && error.code === "23514");
   const latestSnapshotId = randomUUID();
   snapshotFacts.refreshedAt = new Date(Date.now() + 3000).toISOString();

@@ -8,8 +8,9 @@ import styles from "./topup-checkout.module.css";
 import customerStyles from "../../customer.module.css";
 
 type Session = { clientSecret: string; publishableKey: string; attemptId: string; amountMinor: string };
-type PendingTopUp = { attemptId: string; amountMinor: string; currency: string; state: "CREATED" | "PENDING"; createdAt: string; canRecover: boolean };
+type PendingTopUp = { attemptId: string; amountMinor: string; currency: string; state: "CREATED" | "PENDING"; createdAt: string; hasCheckoutSession: boolean; canRetrySameRequest: boolean; canRecover: boolean };
 type RecoveryState = "RESUMABLE" | "PROCESSING" | "EXPIRED" | "CANCELED" | "REVIEW";
+type PendingResult = { attemptId: string; status: RecoveryState };
 
 function money(minor: string) {
   const amount = BigInt(minor);
@@ -64,13 +65,16 @@ export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted,
   const [actionBusy, setActionBusy] = useState<"resume" | "cancel" | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const [pendingStatus, setPendingStatus] = useState<RecoveryState | null>(null);
+  const [pendingResult, setPendingResult] = useState<PendingResult | null>(null);
   const [retryPending, setRetryPending] = useState(false);
   const [error, setError] = useState("");
   const storageKey = `gphkm.wallet.topup.${organizationId}`;
 
   useEffect(() => {
-    if (pendingTopUp) sessionStorage.removeItem(storageKey);
+    if (!pendingTopUp || pendingTopUp.hasCheckoutSession) {
+      sessionStorage.removeItem(storageKey);
+      return;
+    }
   }, [pendingTopUp, storageKey]);
 
   async function begin(event: FormEvent<HTMLFormElement>) {
@@ -88,6 +92,9 @@ export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted,
         submittedAmount = parsed.amount;
         setAmount(parsed.amount);
       } else {
+        if (pendingTopUp?.canRetrySameRequest) {
+          throw new Error("This attempt can only be retried with its original browser key. Contact Support if this browser no longer has that key.");
+        }
         idempotencyKey = crypto.randomUUID();
         sessionStorage.setItem(storageKey, JSON.stringify({ key: idempotencyKey, amount: submittedAmount }));
       }
@@ -146,7 +153,7 @@ export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted,
         throw new Error(typeof body.error === "string" ? body.error : "The checkout could not be recovered.");
       }
       const status = body.status as RecoveryState;
-      setPendingStatus(status);
+      setPendingResult({ attemptId: pendingTopUp.attemptId, status });
       if (status === "RESUMABLE" && action === "resume"
           && typeof body.clientSecret === "string" && typeof body.publishableKey === "string"
           && typeof body.attemptId === "string" && typeof body.amountMinor === "string") {
@@ -169,6 +176,8 @@ export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted,
     }
   }
 
+  const pendingStatus = pendingResult !== null && pendingResult.attemptId === pendingTopUp?.attemptId ? pendingResult.status : null;
+
   if (submitted) return <p role="status" aria-live="polite" aria-atomic="true" className={customerStyles.panelText}>Payment was submitted. Stripe is verifying it; your wallet changes only after a verified confirmation. Check wallet activity for the current status.</p>;
 
   if (session) return (
@@ -187,7 +196,17 @@ export function TopUpCheckout({ organizationId, pendingTopUp, fundingRestricted,
         <p className={customerStyles.panelText}>{money(pendingTopUp.amountMinor)} USD · {pendingTopUp.state.toLowerCase()}</p>
         <p className={customerStyles.panelText}>Continue the same secure checkout or cancel it. A new payment attempt stays blocked until Stripe confirms this session is closed. The wallet is credited only after verified payment confirmation.</p>
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
-        {!pendingTopUp.canRecover ? (
+        {!pendingTopUp.hasCheckoutSession ? pendingTopUp.canRetrySameRequest ? (
+          <form onSubmit={begin} className={styles.form}>
+            {error ? <p className={styles.error} role="alert">{error}</p> : null}
+            <p className={customerStyles.panelText}>Stripe has not returned a Checkout Session yet. Retry this request from the same browser session so its original idempotency key can be reused.</p>
+            <button className={styles.button} type="submit" disabled={busy || !checkoutAvailable}>
+              {busy ? "Retrying secure checkout…" : "Retry secure checkout"}
+            </button>
+          </form>
+        ) : (
+          <p className={customerStyles.panelText} role="status">This request has no recorded Checkout Session and cannot safely be retried from this browser. The existing attempt remains protected from duplicate payment. Contact Support for reconciliation.</p>
+        ) : !pendingTopUp.canRecover ? (
           <p className={customerStyles.panelText} role="status">The payment session is still being reconciled. Check wallet activity or contact support before trying another top-up.</p>
         ) : pendingStatus === "PROCESSING" ? (
           <p className={customerStyles.panelText} role="status">Stripe is processing this payment. Do not start another top-up. Refresh wallet activity in a moment.</p>

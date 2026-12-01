@@ -108,6 +108,14 @@ export async function getOpenCustomerStripeTopUp(headers: Headers, organizationI
       state: paymentAttempt.state,
       createdAt: paymentAttempt.createdAt,
       hasCheckoutSession: paymentAttempt.providerCheckoutSessionId,
+      canRetrySameRequest: sql<boolean>`case when ${paymentAttempt.state} in ('CREATED', 'PENDING')
+        and ${paymentAttempt.providerCheckoutSessionId} is null
+        and ${paymentAttempt.actorUserId} = current_setting('app.user_id', true)
+        and ${paymentAttempt.checkoutSessionCreateStartedAt} > clock_timestamp() - interval '23 hours'
+        and not exists (select 1 from public.provider_event e where e.payment_attempt_id = ${paymentAttempt.id})
+        and not exists (select 1 from public.stripe_reconciliation_case c
+          where c.payment_attempt_id = ${paymentAttempt.id} and c.state = 'OPEN')
+        then true else false end`,
     }).from(paymentAttempt).where(and(
       eq(paymentAttempt.organizationId, organizationId),
       eq(paymentAttempt.provider, "STRIPE"),
@@ -122,6 +130,8 @@ export async function getOpenCustomerStripeTopUp(headers: Headers, organizationI
       currency: row.currency,
       state: row.state as "CREATED" | "PENDING",
       createdAt: row.createdAt.toISOString(),
+      hasCheckoutSession: Boolean(row.hasCheckoutSession),
+      canRetrySameRequest: row.canRetrySameRequest,
       canRecover: Boolean(row.hasCheckoutSession) && risk?.allowed === true,
     };
   });
@@ -187,14 +197,19 @@ export async function recoverCustomerStripeWalletTopUp(
     return withOrganizationContext(headers, organizationId, async (tx, role) => {
       if (role !== "OWNER") throw new Error("Forbidden");
       const { rows } = await tx.execute(sql`select public.gphkm_cancel_customer_stripe_topup(${attempt.id}, ${attempt.sessionId}) as state`);
-      return (rows[0] as { state?: string } | undefined)?.state === "CANCELED";
+      const state = (rows[0] as { state?: string } | undefined)?.state;
+      return state === "CANCELED" || state === "REVIEW" ? state : "UNKNOWN";
     });
   }
 
   if (action === "resume") {
     const inspected = inspectWalletCheckoutSession(session, expected);
     if (inspected.status === "EXPIRED") {
-      try { return await recordConfirmedExpiry() ? { status: "CANCELED" as const } : { status: "REVIEW" as const }; }
+      try {
+        const state = await recordConfirmedExpiry();
+        return state === "CANCELED" ? { status: "CANCELED" as const }
+          : state === "REVIEW" ? { status: "REVIEW" as const } : { status: "REVIEW" as const };
+      }
       catch { return { status: "REVIEW" as const }; }
     }
     if (inspected.status !== "RESUMABLE" || !inspected.clientSecret) return { status: inspected.status };
@@ -218,7 +233,8 @@ export async function recoverCustomerStripeWalletTopUp(
 
   try {
     const canceled = await recordConfirmedExpiry();
-    return canceled ? { status: "CANCELED" as const } : { status: "REVIEW" as const };
+    return canceled === "CANCELED" ? { status: "CANCELED" as const }
+      : canceled === "REVIEW" ? { status: "REVIEW" as const } : { status: "REVIEW" as const };
   } catch {
     return { status: "REVIEW" as const };
   }

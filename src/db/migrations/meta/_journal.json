@@ -1513,6 +1513,13 @@
       "when": 1796169900000,
       "tag": "0215_require_latest_refresh_for_canceled_topup",
       "breakpoints": true
+    },
+    {
+      "idx": 216,
+      "version": "7",
+      "when": 1796170000000,
+      "tag": "0216_close_wallet_recovery_review_races",
+      "breakpoints": true
     }
   ]
 }

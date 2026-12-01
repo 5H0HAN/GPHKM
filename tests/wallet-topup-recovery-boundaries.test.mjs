@@ -49,6 +49,12 @@ test("database cancellation serializes and late paid success opens Finance revie
   const currentRefresh = await source("src/db/migrations/0215_require_latest_refresh_for_canceled_topup.sql");
   assert.match(currentRefresh, /stripe_canceled_topup_decision_require_latest_refresh/);
   assert.match(currentRefresh, /snapshot_refresh_id IS DISTINCT FROM latest_refresh_id/);
+  const raceGuards = await source("src/db/migrations/0216_close_wallet_recovery_review_races.sql");
+  assert.match(raceGuards, /snapshot_refreshed_at IS NULL/);
+  assert.match(raceGuards, /stripe_canceled_topup_decision_require_active_finance/);
+  assert.match(raceGuards, /staff-active-admins/);
+  assert.match(raceGuards, /stripe_event_created_at = e\.received_at/);
+  assert.match(raceGuards, /RETURN 'REVIEW'/);
   const recoveryMigration = await source("src/db/migrations/0214_customer_wallet_topup_review_projection.sql");
   assert.match(recoveryMigration, /gphkm_customer_stripe_topup_review_open/);
 });
@@ -63,4 +69,14 @@ test("customer return query is not used as payment evidence", async () => {
   assert.match(history, /gphkm_customer_stripe_topup_review_open/);
   const wallet = await source("src/app/customer/wallet/page.tsx");
   assert.match(wallet, /\["CREATED", "PENDING"\]\.includes\(entry\.status\)/);
+  const checkout = await source("src/app/customer/wallet/recharge/topup-checkout.tsx");
+  assert.match(checkout, /canRetrySameRequest/);
+  assert.match(checkout, /Retry secure checkout/);
+  assert.match(checkout, /if \(!pendingTopUp \|\| pendingTopUp\.hasCheckoutSession\)/);
+  assert.match(checkout, /pendingResult !== null && pendingResult\.attemptId === pendingTopUp\?\.attemptId/);
+  assert.match(checkout, /can only be retried with its original browser key/);
+  assert.match(checkout, /if \(!pendingTopUp \|\| pendingTopUp\.hasCheckoutSession\) \{/);
+  assert.match(checkout, /TOPUP_ALREADY_IN_PROGRESS/);
+  const staffPage = await source("src/app/staff/(console)/reconciliation/page.tsx");
+  assert.match(staffPage, /canceledTopUpResolved\?: string/);
 });

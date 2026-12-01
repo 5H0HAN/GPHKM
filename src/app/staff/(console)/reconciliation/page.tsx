@@ -18,7 +18,7 @@ function usd(minor: string | null) {
   return `${cents < 0n ? "−" : ""}$${(absolute / 100n).toLocaleString("en-US")}.${(absolute % 100n).toString().padStart(2, "0")}`;
 }
 
-export default async function ReconciliationPage({ searchParams }: { searchParams: Promise<{ emailReconciled?: string; financeRun?: string; findingReviewed?: string; providerSnapshot?: string; snapshotComplete?: string; stripeResolved?: string; stripePartial?: string; providerLoss?: string; recovered?: string; uncovered?: string; payoutSnapshot?: string; payoutComplete?: string; payoutReview?: string; checkoutSessionResolved?: string }> }) {
+export default async function ReconciliationPage({ searchParams }: { searchParams: Promise<{ emailReconciled?: string; financeRun?: string; findingReviewed?: string; providerSnapshot?: string; snapshotComplete?: string; stripeResolved?: string; stripePartial?: string; providerLoss?: string; recovered?: string; uncovered?: string; payoutSnapshot?: string; payoutComplete?: string; payoutReview?: string; checkoutSessionResolved?: string; canceledTopUpResolved?: string }> }) {
   const query = await searchParams;
   let rows: Awaited<ReturnType<typeof getStripeWalletReconciliation>>;
   try { rows = await getStripeWalletReconciliation(await headers()); }
@@ -42,6 +42,7 @@ export default async function ReconciliationPage({ searchParams }: { searchParam
     {query.stripeResolved === "true" && <p role="status" className={styles.empty}>Stripe review resolved. Provider principal loss: {usd(query.providerLoss ?? null)}; wallet recovery: {usd(query.recovered ?? null)}; recorded uncovered exposure: {usd(query.uncovered ?? null)}.</p>}
     {query.stripePartial === "true" && <p role="status" className={styles.empty}>Partial recovery recorded. Provider principal loss: {usd(query.providerLoss ?? null)}; wallet recovery: {usd(query.recovered ?? null)}; uncovered: {usd(query.uncovered ?? null)}. The case remains open and the organization stays restricted until fully recovered.</p>}
     {query.checkoutSessionResolved && <p role="status" className={styles.empty}>Checkout attempt {query.checkoutSessionResolved} was closed after Finance recorded provider evidence. No wallet balance or ledger entry was changed.</p>}
+    {query.canceledTopUpResolved && <p role="status" className={styles.empty}>Canceled top-up {query.canceledTopUpResolved} was settled from the latest verified Stripe facts. One wallet credit and any qualifying access grant were recorded.</p>}
     <section className={styles.financeSection}>
       <div className={styles.sectionHead}><div><h2>Wallet and order consistency</h2><p>Checks wallet projections, settled top-ups and grants, order debits, item refunds, active holds, and Stripe events that need provider review. Each run is retained as an immutable snapshot.</p></div>
         <RunReconciliationControl /></div>

@@ -28,4 +28,4 @@ Normal settlement is performed by the verified Stripe webhook path. The only exc
 
 ## Verification
 
-Pure state-machine tests cover exact-session validation, resumable/open, processing/complete, expired, mismatched provider facts, and ambiguous expiry outcomes. Database integration checks cover Owner authorization, concurrent cancellation/webhook serialization, stale Finance refresh rejection, audit recording, and the late-paid-event reconciliation path.
+Pure state-machine tests cover exact-session validation, resumable/open, processing/complete, expired, mismatched provider facts, and ambiguous expiry outcomes. Database integration checks cover Owner authorization, concurrent cancellation/webhook serialization, stale and timestamp-less Finance snapshot rejection, audit recording, and the late-paid-event reconciliation path.
