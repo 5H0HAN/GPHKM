@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LISTING_CATEGORY_NAMES, LISTING_LANGUAGES, LISTING_LINK_TYPES, LISTING_LINK_VALIDITIES } from "@/modules/catalog/taxonomy";
+import { LISTING_COUNTRIES, countryName } from "@/modules/catalog/countries";
 import type { ListingTerms } from "@/modules/catalog/domain";
 import type { listStaffSuppliers } from "@/server/catalog/admin";
 import styles from "./catalog.module.css";
@@ -32,13 +33,25 @@ export function ListingForm({ suppliers, listing, action, children, initialSuppl
       <label>Description<textarea name="description" required maxLength={4000} rows={4} defaultValue={terms?.description} /></label>
       <div className={styles.formGrid}>
         <label>Retail price (USD)<input name="retailPrice" type="number" min="0.01" step="0.01" required defaultValue={dollars(terms?.retailPriceCents ?? null)} /></label>
-        <label>Country code<input name="countryCode" defaultValue={terms?.countryCode ?? "US"} pattern="[A-Za-z]{2}" maxLength={2} required /></label>
+        <label>Traffic<select name="countryCode" defaultValue={terms?.countryCode ?? "US"} required>
+          {terms?.countryCode && !LISTING_COUNTRIES.some(({ code }) => code === terms.countryCode) && <option value={terms.countryCode}>{countryName(terms.countryCode)}</option>}
+          {LISTING_COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+        </select></label>
         <label>Primary language<select name="primaryLanguage" defaultValue={terms?.primaryLanguage ?? "English"}>{LISTING_LANGUAGES.map((language) => <option key={language}>{language}</option>)}</select></label>
         <label>Turnaround (days)<input name="turnaroundDays" type="number" min="1" max="365" defaultValue={terms?.turnaroundDays ?? 30} required /></label>
         <label>Link type<select name="linkType" defaultValue={terms?.linkType ?? "DOFOLLOW"}>{LISTING_LINK_TYPES.map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select></label>
         <label>Placement term<select name="linkValidity" defaultValue={terms?.linkValidity ?? "PERMANENT"}>{LISTING_LINK_VALIDITIES.map((term) => <option key={term} value={term}>{term.replaceAll("_", " ")}</option>)}</select></label>
       </div>
-      <label>Categories (choose 1–7; use Ctrl/Cmd to select several)<select name="categories" multiple required size={7} defaultValue={terms?.categories}>{LISTING_CATEGORY_NAMES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
+      <fieldset className={styles.categorySelection} aria-describedby="listing-category-hint">
+        <legend>Categories (choose 1–7)</legend>
+        <p id="listing-category-hint" className={styles.fieldHint}>Choose one or more categories, up to seven.</p>
+        <div className={styles.categoryOptions}>
+          {LISTING_CATEGORY_NAMES.map((category) => <label key={category} className={styles.categoryOption}>
+            <input type="checkbox" name="categories" value={category} defaultChecked={terms?.categories.includes(category)} />
+            <span>{category}</span>
+          </label>)}
+        </div>
+      </fieldset>
       <label>Buyer requirements<textarea name="buyerRequirements" maxLength={4000} rows={3} defaultValue={terms?.buyerRequirements ?? ""} /></label>
     </fieldset>
     <fieldset><legend>Placement requirements</legend>

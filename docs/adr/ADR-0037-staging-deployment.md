@@ -10,4 +10,4 @@ Git-linked Compose runs one web container and PostgreSQL 17 on a persistent, une
 
 Production hosting, legal approval and sensitive provider delivery decisions remain open under O-01, O-05, O-06 and L-10. See the [staging runbook](../STAGING.md).
 
-Customer staging permits the Ask ChatGPT annotation picker’s three reviewed inline styles by content hash. The desktop browser supplies these styles without the application nonce. The exception is scoped to the customer staging host’s style policy.
+Customer and staff staging permit the Ask ChatGPT annotation picker’s three reviewed inline styles by content hash. The desktop browser supplies these styles without the application nonce. The exception is limited to the customer and staff staging hosts’ `style-src` policy; production and public surfaces do not receive it. Script policy and staff Stripe exclusions are unchanged.

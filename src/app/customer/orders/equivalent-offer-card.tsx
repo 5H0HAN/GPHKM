@@ -1,4 +1,5 @@
 import { decideEquivalentOfferAction } from "./equivalent-offer-actions";
+import { countryName } from "@/modules/catalog/countries";
 
 type Offer = {
   id: string; orderItemId: string; title: string; websiteUrl: string; description: string;
@@ -23,7 +24,8 @@ export function EquivalentOfferCard({ offer, organizationId }: { offer: Offer; o
     <p>{offer.description}</p>
     <dl>
       <div><dt>Categories</dt><dd>{offer.categories.join(", ")}</dd></div>
-      <div><dt>Region and language</dt><dd>{offer.countryCode} · {offer.language}</dd></div>
+      <div><dt>Traffic</dt><dd>{countryName(offer.countryCode)}</dd></div>
+      <div><dt>Primary language</dt><dd>{offer.language}</dd></div>
       <div><dt>Link type and term</dt><dd>{offer.linkType} · {offer.linkValidity}</dd></div>
       <div><dt>Turnaround estimate</dt><dd>{offer.turnaroundDays} days</dd></div>
       <div><dt>Sponsored marking</dt><dd>{offer.sponsoredContentMarking ? "Required" : "Not listed"}</dd></div>

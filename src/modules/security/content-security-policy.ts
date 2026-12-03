@@ -8,6 +8,7 @@ const stagingPickerStyles = [
 export function buildContentSecurityPolicy(nonce: string, options: {
   development: boolean;
   customerSurface: boolean;
+  staffSurface?: boolean;
   staging?: boolean;
 }): string {
   if (!/^[A-Za-z0-9+/=]{16,128}$/.test(nonce)) throw new Error("Invalid CSP nonce");
@@ -17,7 +18,9 @@ export function buildContentSecurityPolicy(nonce: string, options: {
     ? " https://api.stripe.com https://r.stripe.com https://q.stripe.com https://m.stripe.network https://*.stripe.com https://*.stripe.network"
     : "";
   const styleSources = options.development ? ["'unsafe-inline'"] : [`'nonce-${nonce}'`];
-  if (!options.development && options.staging && options.customerSurface) styleSources.push(...stagingPickerStyles);
+  if (!options.development && options.staging && (options.customerSurface || options.staffSurface)) {
+    styleSources.push(...stagingPickerStyles);
+  }
   const directives = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${options.development ? " 'unsafe-eval'" : ""}${stripeScript}`,
