@@ -26,7 +26,7 @@ test("staff CSP excludes Stripe origins and invalid nonce input is rejected", ()
   assert.throws(() => buildContentSecurityPolicy("bad nonce", { development: false, customerSurface: true }), /Invalid CSP nonce/);
 });
 
-test("only customer staging adds the exact Ask ChatGPT picker styles to the production policy", () => {
+test("customer and staff staging add only the exact Ask ChatGPT picker styles", () => {
   const overlayHash = "'sha256-62lPaUtpvg47KrxPOXYc0Ki8fkE6PNsbY5I9DpyEwZ4='";
   const cursorSelector = "html, body, body *, #codex-browser-sidebar-comments-root, #codex-browser-sidebar-comments-root *";
   const cursorHashes = [" -webkit-user-select: none !important; user-select: none !important;", ""].map(selection => {
@@ -39,13 +39,21 @@ test("only customer staging adds the exact Ask ChatGPT picker styles to the prod
   const style = `style-src 'self' 'nonce-${nonce}'`;
   assert.equal(staging, standard.replace(style, [style, overlayHash, ...cursorHashes].join(" ")));
   assert.doesNotMatch(standard, /sha256-|unsafe-inline/);
-  const otherSurface = { ...options, customerSurface: false };
-  assert.equal(buildContentSecurityPolicy(nonce, { ...otherSurface, staging: true }), buildContentSecurityPolicy(nonce, otherSurface));
+
+  const staff = { development: false, customerSurface: false, staffSurface: true };
+  const standardStaff = buildContentSecurityPolicy(nonce, staff);
+  const stagingStaff = buildContentSecurityPolicy(nonce, { ...staff, staging: true });
+  assert.equal(stagingStaff, standardStaff.replace(style, [style, overlayHash, ...cursorHashes].join(" ")));
+  assert.doesNotMatch(standardStaff, /sha256-|unsafe-inline|stripe\.com|stripe\.network/);
+
+  const publicSurface = { development: false, customerSurface: false };
+  assert.equal(buildContentSecurityPolicy(nonce, { ...publicSurface, staging: true }), buildContentSecurityPolicy(nonce, publicSurface));
 });
 
 test("Proxy forwards one generated CSP nonce to Next and returns the same policy", () => {
   const source = readFileSync(new URL("../src/proxy.ts", import.meta.url), "utf8");
   assert.match(source, /requestHeaders\.set\("x-nonce", nonce\)/);
+  assert.match(source, /staffSurface: surface === "staff"/);
   assert.match(source, /requestHeaders\.set\("Content-Security-Policy", policy\)/);
   assert.match(source, /response\.headers\.set\("Content-Security-Policy", policy\)/);
   const appFiles = [
