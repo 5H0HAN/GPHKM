@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { CustomerListing } from "@/modules/catalog/domain";
+import { LISTING_COUNTRIES, countryName } from "@/modules/catalog/countries";
 import { CHECKOUT_DISCLOSURES } from "@/modules/orders/checkout";
 import { CUSTOMER_CONTENT_POLICY } from "@/modules/orders/content-policy";
 import { RichArticleEditor } from "@/components/rich-article-editor";
@@ -129,7 +130,8 @@ function ListingRequirements({ listing, showOverview = false }: { listing: Custo
         <div><dt>Placement term</dt><dd>{validityLabel[listing.linkValidity]}</dd></div>
         <div><dt>Link type</dt><dd>{linkTypeLabel[listing.linkType]}</dd></div>
         <div><dt>Turnaround</dt><dd>About {listing.turnaroundDays} days</dd></div>
-        <div><dt>Language and region</dt><dd>{listing.primaryLanguage} · {listing.countryCode}</dd></div>
+        <div><dt>Primary language</dt><dd>{listing.primaryLanguage}</dd></div>
+        <div><dt>Traffic</dt><dd>{countryName(listing.countryCode)}</dd></div>
       </>}
       <div><dt>Sports and gaming</dt><dd>{listing.allowsSportsAndGaming ? "Allowed" : "Not allowed"}</dd></div>
       <div><dt>Pharmacy</dt><dd>{listing.allowsPharmacy ? "Allowed" : "Not allowed"}</dd></div>
@@ -892,7 +894,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
             <div className="catalogIdentity"><span className="catalogDomainMark" aria-hidden="true">{listing.websiteUrl ? new URL(listing.websiteUrl).hostname.slice(0, 1).toUpperCase() : "G"}</span><div className="catalogIdentityText"><h2>{listing.title}</h2>{listing.websiteUrl ? <a className="catalogSite" href={listing.websiteUrl} target="_blank" rel="noreferrer">{new URL(listing.websiteUrl).hostname}<span aria-hidden="true">↗</span></a> : <span className="catalogHiddenSite">Website address hidden · revealed after a qualifying wallet recharge</span>}</div></div>
             <p className="catalogDescription">{listing.description}</p>
             <ul className="catalogCategories" aria-label="Website categories">{listing.categories.map((category) => <li key={category}>{category}</li>)}</ul>
-            <div className="catalogQuickFacts" aria-label="Placement overview"><div><span>Language &amp; region</span><strong>{listing.primaryLanguage} · {listing.countryCode}</strong></div><div><span>Link type</span><strong>{linkTypeLabel[listing.linkType]}</strong></div><div><span>Placement term</span><strong>{validityLabel[listing.linkValidity]}</strong></div><div><span>Turnaround</span><strong>About {listing.turnaroundDays} days</strong></div></div>
+            <div className="catalogQuickFacts" aria-label="Placement overview"><div><span>Primary language</span><strong>{listing.primaryLanguage}</strong></div><div><span>Traffic</span><strong>{countryName(listing.countryCode)}</strong></div><div><span>Link type</span><strong>{linkTypeLabel[listing.linkType]}</strong></div><div><span>Placement term</span><strong>{validityLabel[listing.linkValidity]}</strong></div><div><span>Turnaround</span><strong>About {listing.turnaroundDays} days</strong></div></div>
             <section className="catalogMetrics" aria-label="Approved domain metrics"><div className="catalogMetricsHeader"><h3>Domain metrics</h3><span>Source-attributed observations</span></div>{presentMetrics.length ? <div className="catalogMetricGrid">{presentMetrics.map(({ metric, label, shortLabel }) => <div className="catalogMetric" key={`${metric.provider}-${metric.metricScope}-${metric.observedOn}-${metric.value}`}><span className="catalogMetricLabel" title={label}>{shortLabel}</span><div className="catalogMetricReading"><strong>{metric.value === null ? "—" : formatMetric(metric.value)}</strong><small>{metricScopeLabel(metric.metricScope)}{formatMetricDate(metric.observedOn) ? ` · ${formatMetricDate(metric.observedOn)}` : ""}</small>{metric.attributionText && <span>{metric.attributionText}</span>}</div></div>)}</div> : <p className="catalogNoMetrics">No approved domain metrics are available for this listing yet.</p>}</section>
             <ListingRequirements listing={listing} />
           </article>;
@@ -984,7 +986,11 @@ export function CatalogFilters({ organizationId, search, category, country, lang
       <option value="">All categories</option>
       {categories.map((value) => <option value={value} key={value}>{value}</option>)}
     </select></label>
-    <label>Country / region code<input name="country" maxLength={2} pattern="[A-Za-z]{2}" title="Use a two-letter code, such as US" defaultValue={country} placeholder="US" autoCapitalize="characters" /></label>
+    <label>Traffic<select name="country" defaultValue={country}>
+      <option value="">All countries</option>
+      {country && !LISTING_COUNTRIES.some(({ code }) => code === country.toUpperCase()) && <option value={country}>{countryName(country)}</option>}
+      {LISTING_COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+    </select></label>
     <label>Primary language<select name="language" defaultValue={language}>
       <option value="">All languages</option>
       {languages.map((value) => <option value={value} key={value}>{value}</option>)}

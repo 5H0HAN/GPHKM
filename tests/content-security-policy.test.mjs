@@ -48,6 +48,9 @@ test("customer and staff staging add only the exact Ask ChatGPT picker styles", 
 
   const publicSurface = { development: false, customerSurface: false };
   assert.equal(buildContentSecurityPolicy(nonce, { ...publicSurface, staging: true }), buildContentSecurityPolicy(nonce, publicSurface));
+  const productionStaff = buildContentSecurityPolicy(nonce, { ...staff, staging: false });
+  assert.equal(productionStaff, standardStaff);
+  assert.doesNotMatch(productionStaff, /sha256-|unsafe-inline/);
 });
 
 test("Proxy forwards one generated CSP nonce to Next and returns the same policy", () => {

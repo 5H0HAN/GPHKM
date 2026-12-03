@@ -101,8 +101,14 @@
 .listingForm input,.listingForm select,.listingForm textarea { min-height:44px; }
 .listingForm select:disabled { color:var(--text-muted); background:var(--surface-2); cursor:not-allowed; opacity:.8; }
 .fieldHint { color:var(--text-muted); font-size:11px; line-height:1.45; }
-.listingForm select[multiple] { min-height:150px; }
 .listingForm input:focus-visible,.listingForm select:focus-visible,.listingForm textarea:focus-visible,.supplierForm input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.listingForm .categorySelection { gap:8px; padding:14px; }
+.listingForm .categorySelection legend { font-size:13px; }
+.categoryOptions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:2px 12px; max-height:280px; overflow:auto; padding:4px; border:1px solid var(--border-strong); border-radius:4px; background:var(--canvas); }
+.listingForm .categoryOption { display:flex; align-items:flex-start; gap:9px; min-height:36px; padding:7px 6px; border-radius:3px; color:var(--text-primary); font-size:13px; line-height:1.4; cursor:pointer; }
+.listingForm .categoryOption:hover { background:var(--surface-2); }
+.listingForm .categoryOption input { flex:0 0 auto; width:16px; min-height:16px; height:16px; margin:1px 0 0; padding:0; accent-color:var(--accent); }
+.listingForm .categoryOption input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .formGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .listingForm .formGrid { align-items:start; }
 .listingForm .formGrid[hidden] { display:none; }
@@ -138,7 +144,7 @@
 .success,.error { margin:0 0 15px; padding:10px 12px; border:1px solid var(--border); border-radius:5px; font-size:12px; }
 .success { color:var(--success); background:var(--success-soft); border-color:var(--success); }
 .error { color:var(--error); background:var(--error-soft); border-color:var(--error); }
-@media(max-width:720px) { .supplierForm,.formGrid { grid-template-columns:1fr; } .header { flex-direction:column; } .listingForm > .formSubmit { width:100%; } }
+@media(max-width:720px) { .supplierForm,.formGrid,.categoryOptions { grid-template-columns:1fr; } .header { flex-direction:column; } .listingForm > .formSubmit { width:100%; } }
 @media(max-width:900px) { .catalogFilters { grid-template-columns:minmax(0,1.5fr) minmax(145px,1fr) minmax(145px,1fr); } .searchField { grid-column:1/-1; } .filterActions { grid-column:1/-1; justify-content:flex-end; } }
 @media(max-width:680px) {
   .catalogHeader { flex-direction:column; gap:14px; margin-bottom:18px; }
