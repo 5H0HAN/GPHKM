@@ -6,7 +6,7 @@ export type ImportReviewItem = {
 };
 
 const fieldLabels: Record<string, string> = {
-  websiteUrl: "Website URL", title: "Title", description: "Description", countryCode: "Country code",
+  websiteUrl: "Website URL", title: "Title", description: "Description", countryCode: "Traffic",
   primaryLanguage: "Language", categories: "GPHKM categories", linkType: "Link type", linkValidity: "Placement term",
   turnaroundDays: "Turnaround days", allowsSportsAndGaming: "Sports and gaming", allowsPharmacy: "Pharmacy",
   allowsCrypto: "Crypto", allowsForeignLanguage: "Foreign language", sponsoredContentMarking: "Sponsored marking",
@@ -16,7 +16,7 @@ const fieldLabels: Record<string, string> = {
 const missingMessages: Record<string, string> = {
   title: "Add a listing title.",
   description: "Add a listing description.",
-  countryCode: "Enter the two-letter country code.",
+  countryCode: "Choose a traffic country from the list.",
   primaryLanguage: "Choose the listing language.",
   categories: "Choose one to seven GPHKM categories for this row.",
   linkType: "Choose the link type.",
@@ -29,7 +29,7 @@ const requiredFields = ["title", "description", "countryCode", "primaryLanguage"
 
 function fieldMessage(field: string) {
   if (field === "categories") return "Choose one to seven GPHKM categories for this row.";
-  if (field === "countryCode") return "Enter a two-letter country code, such as US.";
+  if (field === "countryCode") return "Choose a traffic country from the list.";
   if (field === "websiteUrl") return "Enter a valid HTTPS website URL or a bare domain.";
   if (["allowsSportsAndGaming", "allowsPharmacy", "allowsCrypto", "allowsForeignLanguage", "sponsoredContentMarking"].includes(field)) {
     return "Choose Yes or No.";
@@ -40,7 +40,7 @@ function fieldMessage(field: string) {
 function errorMessage(field: string, code: string) {
   if (code === "INVALID_HTTPS_ORIGIN") return "Enter a valid HTTPS website URL or a bare domain.";
   if (code === "INVALID_TEXT") return field === "title" ? "Enter a title up to 120 characters." : "Enter a description up to 4,000 characters.";
-  if (code === "INVALID_COUNTRY_CODE") return "Enter a two-letter country code, such as US.";
+  if (code === "INVALID_COUNTRY_CODE") return "Choose a valid traffic country from the list.";
   if (code === "INVALID_LANGUAGE") return "Choose a supported language.";
   if (code === "INVALID_CATEGORIES") return "Choose one to seven GPHKM categories for this row.";
   if (code === "INVALID_LINK_TYPE") return "Choose a supported link type.";

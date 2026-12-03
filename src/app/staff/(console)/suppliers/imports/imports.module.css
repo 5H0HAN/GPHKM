@@ -138,6 +138,10 @@
 .reviewItems li { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding-top:8px; border-top:1px solid var(--border); }
 .reviewItems li strong { color:var(--text-primary); }
 .reviewItems li p { margin:2px 0 0; color:var(--text-secondary); line-height:1.45; overflow-wrap:anywhere; }
+.publishChecklist { display:grid; gap:6px; margin-top:10px; padding:10px 12px; border:1px solid var(--border); background:var(--surface-2); color:var(--text-secondary); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.publishChecklist strong { color:var(--text-primary); }
+.publishChecklist ul { display:grid; gap:4px; margin:0; padding-left:19px; }
+.publishChecklist b { color:var(--text-primary); }
 .reviewItemAction { flex:0 0 auto; max-width:120px; min-height:44px; padding:0; border:0; color:var(--accent-text); background:transparent; font:inherit; font-weight:650; text-align:right; white-space:normal; cursor:pointer; }
 .reviewItemAction:hover { text-decoration:underline; text-underline-offset:3px; }
 .reviewItemAction:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }

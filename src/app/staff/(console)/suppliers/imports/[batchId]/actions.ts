@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { applyAllRemainingImportRows, applySelectedImportRows, applyStagedImportUpdate, correctStagedImportRow, decideStagedDuplicate, rejectStagedImportRow, stageInventoryImport } from "@/server/catalog/imports";
+import { applyAllReadyImportRows, applyAllRemainingImportRows, applySelectedImportRows, applyStagedImportUpdate, correctStagedImportRow, decideStagedDuplicate, rejectStagedImportRow, stageInventoryImport } from "@/server/catalog/imports";
 import { discardStagedImportBatch } from "@/server/catalog/import-discard";
 import type { ImportActionState } from "../action-state";
 
@@ -60,6 +60,9 @@ export async function applySingleImportRowAction(_previousState: ApplySingleImpo
     if (error instanceof Error && error.message === "IMPORT_REVIEW_CHANGED") {
       return { kind: "error", message: "This row changed. Refresh the batch and review it before applying." };
     }
+    if (error instanceof Error && error.message === "SUPPLIER_INACTIVE") {
+      return { kind: "error", message: "The supplier is inactive. Activate it before creating new drafts." };
+    }
     return { kind: "error", message: error instanceof Error && error.message === "IMPORT_RETAIL_PRICE_REQUIRED"
       ? "Save a valid USD retail price with the row corrections before creating this draft."
       : "This row could not be created. Review its status and try again." };
@@ -101,7 +104,8 @@ export async function applySelectedImportAction(_previousState: ImportActionStat
   let result: { appliedCount: number };
   try { result = await applySelectedImportRows(await headers(), batchId, selections); }
   catch (error) { return redirectResult(target(batchId, error instanceof Error && error.message === "IMPORT_REVIEW_CHANGED" ? "error=review-changed" :
-    error instanceof Error && error.message === "IMPORT_RETAIL_PRICE_REQUIRED" ? "error=price" : "error=apply", page, status)); }
+    error instanceof Error && error.message === "SUPPLIER_INACTIVE" ? "error=supplier-inactive" :
+      error instanceof Error && error.message === "IMPORT_RETAIL_PRICE_REQUIRED" ? "error=price" : "error=apply", page, status)); }
   return redirectResult(target(batchId, `applied=${result.appliedCount}`, page, status));
 }
 
@@ -109,11 +113,28 @@ export async function applyAllImportRowsAction(_previousState: ImportActionState
   const batchId = safeId(form.get("batchId"));
   try {
     const result = await applyAllRemainingImportRows(await headers(), batchId);
-    return redirectResult(target(batchId, `allApplied=${result.appliedCount}${result.stoppedEarly ? "&partial=1" : ""}`, "", ""));
+    if (result.stopReason) return redirectResult(target(batchId, `batchStopped=${result.stopReason}`, "", ""));
+    return redirectResult(target(batchId, `allApplied=${result.appliedCount}`, "", ""));
   } catch (error) {
     const code = error instanceof Error && error.message === "IMPORT_BATCH_ROWS_REQUIRE_REVIEW" ? "all-review"
       : error instanceof Error && error.message === "IMPORT_REVIEW_CHANGED" ? "review-changed"
+        : error instanceof Error && error.message === "SUPPLIER_INACTIVE" ? "supplier-inactive"
         : error instanceof Error && error.message === "IMPORT_RETAIL_PRICE_REQUIRED" ? "all-price" : "all-apply";
+    return redirectResult(target(batchId, `error=${code}`, "", ""));
+  }
+}
+
+export async function applyReadyImportRowsAction(_previousState: ImportActionState, form: FormData): Promise<ImportActionState> {
+  const batchId = safeId(form.get("batchId"));
+  try {
+    const result = await applyAllReadyImportRows(await headers(), batchId);
+    if (result.stopReason) return redirectResult(target(batchId, `batchStopped=${result.stopReason}`, "", ""));
+    const outcome = new URLSearchParams({ readyApplied: String(result.appliedCount), remaining: String(result.remainingCount) });
+    return redirectResult(target(batchId, outcome.toString(), "", ""));
+  } catch (error) {
+    const code = error instanceof Error && error.message === "IMPORT_REVIEW_CHANGED" ? "review-changed"
+      : error instanceof Error && error.message === "SUPPLIER_INACTIVE" ? "supplier-inactive"
+        : "ready-apply";
     return redirectResult(target(batchId, `error=${code}`, "", ""));
   }
 }
@@ -161,6 +182,7 @@ export async function refreshGoogleSheetAction(_previousState: ImportActionState
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const code = message.includes("MAPPING") ? "mapping"
+      : message === "SUPPLIER_INACTIVE" ? "supplier-inactive"
       : message === "SHEET_RESPONSE_TOO_LARGE" ? "sheet-size"
       : message === "SHEET_ACCESS_DENIED" ? "sheet-access"
       : message === "SHEET_EXPORT_UNAVAILABLE" ? "sheet-export" : "sheet-fetch";

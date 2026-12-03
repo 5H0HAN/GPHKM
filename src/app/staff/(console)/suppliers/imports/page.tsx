@@ -9,7 +9,7 @@ import { discardRecentImportBatchAction } from "./recent-actions";
 
 const mappings = [
   ["websiteUrl", "Website URL or domain"], ["title", "Listing title"], ["description", "Description"],
-  ["countryCode", "Country code"], ["primaryLanguage", "Primary language"], ["categories", "Categories"],
+  ["countryCode", "Traffic country"], ["primaryLanguage", "Primary language"], ["categories", "Categories"],
   ["linkType", "Link type"], ["linkValidity", "Placement term"], ["turnaroundDays", "Turnaround days"],
   ["allowsSportsAndGaming", "Sports and gaming allowed"], ["allowsPharmacy", "Pharmacy allowed"],
   ["allowsCrypto", "Crypto allowed"], ["allowsForeignLanguage", "Foreign language allowed"],
@@ -19,7 +19,7 @@ const mappings = [
 function errorMessage(code?: string) {
   switch (code) {
     case "busy": return "An XLSX file is already being parsed. Wait for it to finish, then try again.";
-    case "sheet-access": return "Google would not provide this tab’s CSV export. The sheet can still open in a browser while export fails; check the tab’s public viewer access, retry, or upload a downloaded CSV.";
+    case "sheet-access": return "Google would not provide this tab’s CSV export. Link imports require a sheet readable without sign-in; for a private Drive sheet, download it as CSV/XLSX and upload the file.";
     case "sheet-export": return "Google returned a page instead of a CSV export. Check that the link selects the intended tab and that Google allows public export; CSV upload remains available.";
     case "sheet-fetch": return "We couldn’t fetch this tab’s CSV export from Google. Check the link and selected tab, then retry. You can also upload a CSV.";
     case "sheet-size": return "This Sheet export exceeds the 10 MB import limit. Download a smaller tab as CSV or split it into separate imports.";
@@ -27,7 +27,8 @@ function errorMessage(code?: string) {
     case "format": return "Use a .csv or .xlsx file. Macro-enabled Excel files are not accepted.";
     case "file": return "Choose a non-empty CSV/XLSX file within the 10 MB limit.";
     case "size": return "The import is larger than the allowed request or row limits.";
-    case "source": return "Paste a Google Sheets link with the tab you want to import selected.";
+    case "source": return "Paste a Google Sheets link with the tab you want to import selected. Private Drive links must be exported and uploaded as CSV/XLSX.";
+    case "supplier-inactive": return "This supplier is inactive. Activate it before staging a new import.";
     case "discarded": return "The unapplied batch was removed. Its private source file, if present, is queued for secure deletion.";
     case "discard": return "This batch has apply history or applied listings, so it must remain available for audit.";
     case "discard-failed": return "The batch could not be removed. It may have apply history; open it to review the batch status.";
@@ -44,7 +45,8 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
   const [suppliers, batches, query] = await Promise.all([
     listStaffSuppliers(requestHeaders), listStagedImports(requestHeaders), searchParams,
   ]);
-  const selectedSupplierId = suppliers.some((supplier) => supplier.id === query.supplierId) ? query.supplierId : suppliers[0]?.id;
+  const activeSuppliers = suppliers.filter((supplier) => supplier.status === "ACTIVE");
+  const selectedSupplierId = activeSuppliers.some((supplier) => supplier.id === query.supplierId) ? query.supplierId : activeSuppliers[0]?.id;
   const message = errorMessage(query.error);
   return <>
     <header className={styles.header}>
@@ -53,17 +55,19 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
     </header>
     {query.error && message && query.error !== "discarded" && <p className={styles.error} role="alert">{message}</p>}
     {query.error === "discarded" && <p className={styles.success} role="status">{message}</p>}
-    {suppliers.length === 0 ? <section className={styles.empty}><strong>Add a supplier first</strong><p>Each import belongs to an internal supplier record.</p><Link href="/staff/suppliers">Open suppliers</Link></section> : <form action="/api/staff/catalog/import" method="post" encType="multipart/form-data" className={styles.listingForm}>
+    {suppliers.length === 0 ? <section className={styles.empty}><strong>Add a supplier first</strong><p>Each import belongs to an internal supplier record.</p><Link href="/staff/suppliers">Open suppliers</Link></section>
+      : activeSuppliers.length === 0 ? <section className={styles.empty}><strong>No active suppliers</strong><p>Activate a supplier before staging a new inventory import. Existing batches remain available for review.</p><Link href="/staff/suppliers">Open suppliers</Link></section>
+        : <form action="/api/staff/catalog/import" method="post" encType="multipart/form-data" className={styles.listingForm}>
       <fieldset>
         <legend>Choose a source</legend>
         <div className={`${styles.formGrid} ${layout.sourceFields}`}>
-          <label>Supplier<select name="supplierId" required defaultValue={selectedSupplierId}>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></label>
+          <label>Supplier<select name="supplierId" required defaultValue={selectedSupplierId}>{suppliers.map((supplier) => <option key={supplier.id} value={supplier.id} disabled={supplier.status !== "ACTIVE"}>{supplier.name}{supplier.status !== "ACTIVE" ? " (inactive)" : ""}</option>)}</select></label>
           <label>Source format<select name="sourceType" defaultValue="GOOGLE_SHEETS"><option value="GOOGLE_SHEETS">Google Sheet link</option><option value="CSV">CSV upload</option><option value="XLSX">XLSX upload</option></select></label>
           <label data-source="sheet-link">Google Sheets link<input name="sheetReference" type="url" placeholder="https://docs.google.com/spreadsheets/d/…" /></label>
           <label data-source="upload">CSV/XLSX file<input name="file" type="file" accept=".csv,.xlsx" /></label>
           <label data-source="xlsx">XLSX sheet number, starting at 0<input name="sheetIndex" type="number" min="0" max="9" defaultValue="0" /></label>
         </div>
-        <p className={styles.hint}>For Google Sheets, select the tab to import before copying its link. The source must be readable without a Google sign-in. Each import saves a point-in-time snapshot; refreshes are staff-triggered.</p>
+        <p className={styles.hint}>For Google Sheets, select the tab to import before copying its link. Link imports support public/readable Sheets only. For a private Google Drive spreadsheet, download the file as CSV or XLSX and upload it here. Each import saves a point-in-time snapshot; refreshes are staff-triggered.</p>
         <div className={layout.sourceNote}><strong>Keep the shared tab focused on inventory.</strong> Treat its contents as public. Legacy metrics, sample URLs, supplier costs, and retail prices are not imported into listing fields. CSV/XLSX upload stays available when a Sheet cannot be read.</div>
       </fieldset>
 
@@ -108,7 +112,7 @@ export default async function ImportsPage({ searchParams }: { searchParams: Prom
               <span className={layout.historyStatus}>{statusLabel(batch.status)}</span>
             </div>
             <dl className={layout.rowCounts} aria-label="Rows in this batch">
-              <div><dt>Ready</dt><dd>{batch.readyCount}</dd></div>
+              <div><dt>Ready for draft</dt><dd>{batch.readyCount}</dd></div>
               <div><dt>Review</dt><dd>{batch.reviewCount}</dd></div>
               <div><dt>Duplicates</dt><dd>{batch.duplicateCount}</dd></div>
               <div><dt>Invalid</dt><dd>{batch.invalidCount}</dd></div>

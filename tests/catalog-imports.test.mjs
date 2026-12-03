@@ -5,6 +5,7 @@ import { strToU8, zipSync } from "fflate";
 
 const imports = await import("../src/modules/catalog/imports.ts");
 const importReview = await import("../src/modules/catalog/import-review.ts");
+const importPublication = await import("../src/modules/catalog/import-publication.ts");
 const catalogDomain = await import("../src/modules/catalog/domain.ts");
 
 function xlsxBuffer({ formula = false, external = false, macro = false, worksheetPath = "worksheets/sheet1.xml", extra = {} } = {}) {
@@ -100,6 +101,36 @@ test("mapping and staging validate listing fields and duplicate review while rej
   assert.equal(applied[0].listing.status, "DRAFT");
   assert.equal("retailPriceCents" in applied[0].listing, false);
   assert.throws(() => imports.prepareSelectedRowsForApply(candidates, [2], "FINANCE"), /FORBIDDEN/);
+});
+
+test("supplier import labels draft readiness separately from its remaining publication checks", () => {
+  const rows = [
+    ["website", "title", "description", "country", "language", "category", "link type", "term", "turnaround", "sponsored"],
+    ["workingfromcoffeeshops.com", "workingfromcoffeeshops.com", "A reviewed placement", "US", "English", "Business", "DOFOLLOW", "ONE_YEAR", "14", "yes"],
+  ];
+  const mapping = {
+    websiteUrl: 0, title: 1, description: 2, countryCode: 3, primaryLanguage: 4,
+    categories: 5, linkType: 6, linkValidity: 7, turnaroundDays: 8, sponsoredContentMarking: 9,
+  };
+  const [stagedCandidate] = imports.stageImportRows({ rows, mapping, existingListings: [] });
+  const candidate = imports.applyPlatformCategoryOverride(stagedCandidate, ["Business"]);
+  assert.equal(candidate.status, "READY", "known missing publication answers do not prevent a draft from being created");
+  const draft = imports.toDraftListingInput(candidate);
+  assert.equal(draft.status, "DRAFT");
+  assert.equal(draft.allowsSportsAndGaming, null);
+  assert.equal(draft.allowsPharmacy, null);
+  assert.equal(draft.allowsCrypto, null);
+  assert.equal(draft.allowsForeignLanguage, null);
+
+  const publicationChecks = importPublication.buildImportPublicationChecks(candidate.values);
+  assert.deepEqual(publicationChecks.map(({ label }) => label), [
+    "Sports and gaming", "Pharmacy", "Crypto", "Foreign language", "Customer-facing text",
+  ]);
+  assert.ok(publicationChecks.at(-1).message.includes("URL is hidden"));
+  assert.deepEqual(importPublication.buildImportPublicationChecks({
+    websiteUrl: "https://workingfromcoffeeshops.com/", title: "Working from cafés", description: "A reviewed placement",
+    allowsSportsAndGaming: false, allowsPharmacy: false, allowsCrypto: false, allowsForeignLanguage: false,
+  }), [], "explicit No answers and brand-first buyer copy need no publication checklist item");
 });
 
 test("import URL lookup shares canonicalization and preserves every stored duplicate", () => {

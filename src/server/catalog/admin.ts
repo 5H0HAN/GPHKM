@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { listing, listingRevision, listingSourcing, listingUrl, supplier, supplierContact } from "@/db/catalog-schema";
 import { requireStaffAccess } from "@/server/auth/staff";
 import { appendAuditEvent } from "@/server/audit/append";
-import { canTransitionListing, LISTING_STATUSES, normalizeWebsiteUrl, validateListingRelationships, validateListingTerms, validatePublishableListing, type CommercialSource, type ListingStatus, type ListingTerms } from "@/modules/catalog/domain";
+import { canTransitionListing, LISTING_STATUSES, normalizeWebsiteUrl, validateListingRelationships, validateListingTerms, validatePublishableListing, type CommercialSource, type ListingStatus, type ListingTerms, type ListingValidationError } from "@/modules/catalog/domain";
 import { staffCatalogPagination } from "@/modules/catalog/pagination";
 
 export async function staffTransaction<T>(headers: Headers, permission: "catalog.manage" | "supplier.manage" | "costs.read", work: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0], userId: string, role: string) => Promise<T>): Promise<T> {
@@ -40,9 +40,11 @@ export async function insertDraftListingInTransaction(tx: Parameters<Parameters<
   const relationshipErrors = validateListingRelationships(input.commercialSource, input.supplierId, input.fulfillmentSupplierId);
   if (termErrors.length || relationshipErrors.length) throw new Error("Invalid listing fields");
   await lockListingWebsiteDomains(tx, [websiteUrl]);
-  for (const supplierId of [input.supplierId, input.fulfillmentSupplierId].filter((value): value is string => value !== null)) {
-    const [found] = await tx.select({ id: supplier.id }).from(supplier).where(eq(supplier.id, supplierId)).limit(1);
+  for (const supplierId of new Set([input.supplierId, input.fulfillmentSupplierId].filter((value): value is string => value !== null))) {
+    const [found] = await tx.select({ id: supplier.id, status: supplier.status }).from(supplier)
+      .where(eq(supplier.id, supplierId)).for("share").limit(1);
     if (!found) throw new Error("Supplier unavailable");
+    if (found.status !== "ACTIVE") throw new Error("SUPPLIER_INACTIVE");
   }
   const id = randomUUID();
   await tx.insert(listing).values({
@@ -67,6 +69,16 @@ export async function insertDraftListingInTransaction(tx: Parameters<Parameters<
 
 export async function createDraftListing(headers: Headers, input: NewListingInput) {
   return staffTransaction(headers, "catalog.manage", (tx, userId) => insertDraftListingInTransaction(tx, userId, input));
+}
+
+export class ListingPublishValidationError extends Error {
+  readonly validationErrors: ListingValidationError[];
+
+  constructor(validationErrors: ListingValidationError[]) {
+    super("Listing is not ready to publish");
+    this.name = "ListingPublishValidationError";
+    this.validationErrors = validationErrors;
+  }
 }
 
 export async function transitionListing(headers: Headers, id: string, next: ListingStatus) {
@@ -95,7 +107,7 @@ export async function transitionListing(headers: Headers, id: string, next: List
       const errors = validatePublishableListing({ ...terms, id, revision: row.revision, status: row.status, commercialSource: source.commercialSource,
         supplierId: source.supplierId, fulfillmentSupplierId: source.fulfillmentSupplierId, sourceCostCents: null,
         urlVisibleWithoutRecharge: source.urlVisibleWithoutRecharge, metrics: [], createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
-      if (errors.length) throw new Error("Listing is not ready to publish");
+      if (errors.length) throw new ListingPublishValidationError(errors);
     }
     const revision = row.revision + 1;
     await tx.update(listing).set({ status: next, revision, updatedAt: new Date() }).where(eq(listing.id, id));

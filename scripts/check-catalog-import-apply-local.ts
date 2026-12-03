@@ -259,6 +259,21 @@ try {
     return result.rows[0].row_version;
   };
 
+  await migration.query("update supplier set status = 'INACTIVE' where id = $1", [supplierId]);
+  const inactiveSupplierRowVersion = await getRowVersion(readyRowId);
+  await assert.rejects(db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.user_id', ${actorId}, true)`);
+    await applySelectedImportRowsInTransaction(tx, actorId, batchId, [{ rowId: readyRowId, rowVersion: inactiveSupplierRowVersion }]);
+  }), /SUPPLIER_INACTIVE/);
+  const inactiveSupplierState = await migration.query<{ row_status: string; listing_count: string }>(
+    `select r.status::text as row_status,
+       (select count(*)::text from marketplace_listing_url where website_url = $2) as listing_count
+     from catalog_import_row r where r.id = $1`, [readyRowId, websiteUrl],
+  );
+  assert.deepEqual(inactiveSupplierState.rows[0], { row_status: "READY", listing_count: "0" },
+    "supplier deactivation between review and apply blocks the draft without changing the staged row");
+  await migration.query("update supplier set status = 'ACTIVE' where id = $1", [supplierId]);
+
   const staleVersion = await getRowVersion(readyRowId);
   await migration.query("update catalog_import_row set proposed_retail_price_cents = 2600 where id = $1", [readyRowId]);
   await assert.rejects(db.transaction(async (tx) => {

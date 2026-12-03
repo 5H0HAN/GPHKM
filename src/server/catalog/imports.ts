@@ -10,6 +10,7 @@ import { applyPlatformCategoryOverride, buildImportMapping, fetchPublicSheetCsv,
 import { normalizeWebsiteUrl, normalizeWebsiteUrlLookupKey, validateListingRelationships, validateListingTerms, type ListingTerms } from "@/modules/catalog/domain";
 import { isValidListingCategorySelection } from "@/modules/catalog/taxonomy";
 import { formatUsdMinorUnits, parseUsdMinorUnits } from "@/modules/wallet/usd-amount";
+import { applyImportSelectionsInChunks } from "@/modules/catalog/import-batch-apply";
 import { insertDraftListingInTransaction, lockListingWebsiteDomains, staffTransaction, updateListingInTransaction } from "./admin";
 import { readPrivateFile, savePrivateFile } from "@/server/storage/private-files";
 import { linkPrivateFileUpload, preparePrivateFileUpload, queuePrivateFileDeleteOutsideTransaction } from "@/server/storage/private-file-lifecycle";
@@ -84,8 +85,10 @@ export async function stageInventoryImport(headers: Headers, input: StageInvento
   let transactionCallbackReturned = false;
   try {
     const result = await staffTransaction(headers, "supplier.manage", async (tx, userId) => {
-    const [supplierRow] = await tx.select({ id: supplier.id }).from(supplier).where(eq(supplier.id, input.supplierId)).limit(1);
+    const [supplierRow] = await tx.select({ id: supplier.id, status: supplier.status }).from(supplier)
+      .where(eq(supplier.id, input.supplierId)).for("share").limit(1);
     if (!supplierRow) throw new Error("Supplier unavailable");
+    if (supplierRow.status !== "ACTIVE") throw new Error("SUPPLIER_INACTIVE");
     let candidates = stageImportRows({ rows: sheet.rows, mapping, existingListings: [], headerRowNumber });
     const websiteUrlKeys = listingWebsiteUrlLookupKeys(candidates.map((candidate) => candidate.values.websiteUrl));
     if (websiteUrlKeys.length) {
@@ -150,7 +153,7 @@ export async function getStagedImportRows(headers: Headers, batchId: string, pag
   return staffTransaction(headers, "supplier.manage", async (tx, _userId, role) => {
     const [batch] = await tx.select({ sourceType: catalogImportBatch.sourceType, sourceFilename: catalogImportBatch.sourceFilename,
       sourceReference: catalogImportBatch.sourceReference, mapping: catalogImportBatch.mapping, status: catalogImportBatch.status,
-      createdAt: catalogImportBatch.createdAt, supplierId: catalogImportBatch.supplierId, supplierName: supplier.name,
+      createdAt: catalogImportBatch.createdAt, supplierId: catalogImportBatch.supplierId, supplierName: supplier.name, supplierStatus: supplier.status,
       sourceObjectKey: catalogImportBatch.sourceObjectKey }).from(catalogImportBatch)
       .innerJoin(supplier, eq(supplier.id, catalogImportBatch.supplierId)).where(eq(catalogImportBatch.id, batchId)).limit(1);
     if (!batch) throw new Error("Import unavailable");
@@ -159,9 +162,12 @@ export async function getStagedImportRows(headers: Headers, batchId: string, pag
     const counts = Object.fromEntries(groupedCounts.map((entry) => [entry.status, Number(entry.count)])) as Record<string, number>;
     const [applyHistory] = await tx.select({ count: sql<number>`count(*)::int` }).from(catalogImportApplyEvent)
       .where(eq(catalogImportApplyEvent.batchId, batchId));
-    const pricing = await tx.select({ status: catalogImportRow.status, price: catalogImportRow.proposedRetailPriceCents })
+    const pricing = await tx.select({ status: catalogImportRow.status, price: catalogImportRow.proposedRetailPriceCents,
+      categories: catalogImportRow.platformCategoryOverride })
       .from(catalogImportRow).where(eq(catalogImportRow.batchId, batchId));
     const unpricedReadyCount = pricing.filter((row) => row.status === "READY" && row.price === null).length;
+    const missingReadyCategoriesCount = pricing.filter((row) => row.status === "READY" && !row.categories?.length).length;
+    const readyPricedCount = pricing.filter((row) => row.status === "READY" && row.price !== null && Boolean(row.categories?.length)).length;
     const pendingCount = pricing.filter((row) => row.status !== "APPLIED" && row.status !== "REJECTED").length;
     const validStatuses = new Set(["READY", "NEEDS_REVIEW", "DUPLICATE_REVIEW", "INVALID", "APPLIED", "REJECTED"]);
     const activeStatus = requestedStatus && validStatuses.has(requestedStatus) ? requestedStatus : null;
@@ -197,7 +203,7 @@ export async function getStagedImportRows(headers: Headers, batchId: string, pag
     const matchesById = new Map(matches.map((match) => [match.id, match]));
     const openApplyHistory = Number(applyHistory?.count ?? 0) > 0;
     return { batch: { ...batch, mapping: batch.mapping as Record<string, unknown> }, counts, activeStatus,
-      unpricedReadyCount, pendingCount, hasApplyHistory: openApplyHistory,
+      unpricedReadyCount, missingReadyCategoriesCount, readyPricedCount, pendingCount, hasApplyHistory: openApplyHistory,
       canDiscard: Number(applyHistory?.count ?? 0) === 0 && Number(counts.APPLIED ?? 0) === 0 && batch.status !== "PARTIALLY_APPLIED" && batch.status !== "APPLIED",
       rows: visibleRows.map((row) => {
         const applied = row.appliedListingId ? matchesById.get(row.appliedListingId) : undefined;
@@ -376,6 +382,16 @@ export async function correctStagedImportRow(
   });
 }
 
+async function getImportApplyProgress(headers: Headers, batchId: string) {
+  return staffTransaction(headers, "supplier.manage", async (tx) => {
+    await lockImport(tx, batchId);
+    const [progress] = await tx.select({
+      remainingCount: sql<number>`count(*) filter (where ${catalogImportRow.status} not in ('APPLIED', 'REJECTED'))::int`,
+    }).from(catalogImportRow).where(eq(catalogImportRow.batchId, batchId));
+    return { remainingCount: progress?.remainingCount ?? 0 };
+  });
+}
+
 export async function applyAllRemainingImportRows(headers: Headers, batchId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(batchId)) throw new Error("Import selection invalid");
   const selections = await staffTransaction(headers, "supplier.manage", async (tx) => {
@@ -389,36 +405,53 @@ export async function applyAllRemainingImportRows(headers: Headers, batchId: str
   if (pending.some((row) => row.price === null)) throw new Error("IMPORT_RETAIL_PRICE_REQUIRED");
   return pending.map(({ rowId, rowVersion }) => ({ rowId, rowVersion }));
 });
-if (!selections.length) return { appliedCount: 0, skippedCount: 0, stoppedEarly: false };
-let appliedCount = 0;
-for (let offset = 0; offset < selections.length; offset += 50) {
-  try {
-    const chunk = await applySelectedImportRows(headers, batchId, selections.slice(offset, offset + 50), true);
-    appliedCount += chunk.appliedCount;
-    if (chunk.skippedRows.length) return { appliedCount, skippedCount: chunk.skippedRows.length, stoppedEarly: true };
-  } catch (error) {
-    if (appliedCount > 0) return { appliedCount, skippedCount: 0, stoppedEarly: true };
-    throw error;
-  }
+if (!selections.length) return { appliedCount: 0, skippedCount: 0, remainingCount: 0, stopReason: null };
+return applyImportSelectionsInChunks(selections, async (chunkSelections) => {
+  const result = await applySelectedImportRows(headers, batchId, chunkSelections, true);
+  return { appliedCount: result.appliedCount, skippedCount: result.skippedRows.length };
+}, () => getImportApplyProgress(headers, batchId));
 }
-return { appliedCount, skippedCount: 0, stoppedEarly: false };
+
+export async function applyAllReadyImportRows(headers: Headers, batchId: string) {
+if (!/^[0-9a-f-]{36}$/i.test(batchId)) throw new Error("Import selection invalid");
+const review = await staffTransaction(headers, "supplier.manage", async (tx) => {
+  const batch = await lockImport(tx, batchId);
+  if (batch.status === "APPLIED" || batch.status === "REJECTED") throw new Error("Import is closed");
+  const rows = await tx.select({ rowId: catalogImportRow.id, rowVersion: importRowVersion,
+    status: catalogImportRow.status, price: catalogImportRow.proposedRetailPriceCents,
+    categories: catalogImportRow.platformCategoryOverride }).from(catalogImportRow)
+    .where(eq(catalogImportRow.batchId, batchId)).orderBy(asc(catalogImportRow.rowNumber));
+  const pending = rows.filter((row) => row.status !== "APPLIED" && row.status !== "REJECTED");
+  const eligible = pending.filter((row) => row.status === "READY" && row.price !== null && Boolean(row.categories?.length));
+  return { selections: eligible.map(({ rowId, rowVersion }) => ({ rowId, rowVersion })), pendingCount: pending.length };
+});
+if (!review.selections.length) return {
+  appliedCount: 0, skippedCount: 0, stopReason: null,
+  remainingCount: (await getImportApplyProgress(headers, batchId)).remainingCount,
+};
+return applyImportSelectionsInChunks(review.selections, async (chunkSelections) => {
+  const result = await applySelectedImportRows(headers, batchId, chunkSelections, true);
+  return { appliedCount: result.appliedCount, skippedCount: result.skippedRows.length };
+}, () => getImportApplyProgress(headers, batchId));
 }
 
 export async function decideStagedDuplicate(headers: Headers, batchId: string, rowId: string, decision: "KEEP_SEPARATE" | "REJECT", reason: string) {
-if (!/^[0-9a-f-]{36}$/i.test(batchId) || !/^[0-9a-f-]{36}$/i.test(rowId) || !reason.trim() || reason.length > 1_000) throw new Error("Duplicate decision invalid");
+const normalizedReason = typeof reason === "string" ? reason.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim() : "";
+if (!/^[0-9a-f-]{36}$/i.test(batchId) || !/^[0-9a-f-]{36}$/i.test(rowId) || !normalizedReason || normalizedReason.length > 1_000) throw new Error("Duplicate decision invalid");
 return staffTransaction(headers, "supplier.manage", async (tx, userId) => {
   const batch = await lockImport(tx, batchId);
   const [row] = await tx.select().from(catalogImportRow).where(and(eq(catalogImportRow.id, rowId), eq(catalogImportRow.batchId, batchId))).for("update").limit(1);
   if (!row || row.status !== "DUPLICATE_REVIEW") throw new Error("Duplicate review unavailable");
   const resolved = resolveDuplicate(rowCandidate({ ...row, values: row.stagedValues }), {
-    decision, staffUserId: userId, reason: reason.trim(), decidedAt: new Date().toISOString(),
+    decision, staffUserId: userId, reason: normalizedReason, decidedAt: new Date().toISOString(),
   });
   await tx.update(catalogImportRow).set({
-    status: resolved.status, duplicateDecision: decision, duplicateReason: reason.trim(), duplicateDecidedByUserId: userId,
+    status: resolved.status, duplicateDecision: decision, duplicateReason: normalizedReason, duplicateDecidedByUserId: userId,
     duplicateDecidedAt: new Date(), reviewedByUserId: userId, reviewedAt: new Date(), updatedAt: new Date(),
   }).where(eq(catalogImportRow.id, rowId));
   await appendAuditEvent(tx, { actorUserId: userId, action: "CATALOG_IMPORT_DUPLICATE_DECIDED", targetType: "catalog_import_row", targetId: rowId,
-    reasonCode: decision === "KEEP_SEPARATE" ? "DUPLICATE_KEEP_SEPARATE" : "DUPLICATE_REJECTED", metadata: { result: resolved.status } });
+    reasonCode: decision === "KEEP_SEPARATE" ? "DUPLICATE_KEEP_SEPARATE" : "DUPLICATE_REJECTED",
+    metadata: { result: resolved.status, decisionReason: normalizedReason } });
   await refreshBatchStatus(tx, batchId, batch.appliedAt);
   return { rowId, status: resolved.status };
 });

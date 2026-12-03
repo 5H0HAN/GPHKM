@@ -144,6 +144,11 @@
 .success,.error { margin:0 0 15px; padding:10px 12px; border:1px solid var(--border); border-radius:5px; font-size:12px; }
 .success { color:var(--success); background:var(--success-soft); border-color:var(--success); }
 .error { color:var(--error); background:var(--error-soft); border-color:var(--error); }
+.error p { margin:0; }
+.statusRequirements { display:grid; gap:5px; margin:8px 0 0; padding-left:20px; line-height:1.5; }
+.statusRequirements li { padding-left:2px; }
+.statusEditLink { display:inline-block; margin-top:9px; color:inherit; font-weight:650; text-underline-offset:3px; }
+.statusEditLink:focus-visible { outline:2px solid var(--focus); outline-offset:3px; }
 @media(max-width:720px) { .supplierForm,.formGrid,.categoryOptions { grid-template-columns:1fr; } .header { flex-direction:column; } .listingForm > .formSubmit { width:100%; } }
 @media(max-width:900px) { .catalogFilters { grid-template-columns:minmax(0,1.5fr) minmax(145px,1fr) minmax(145px,1fr); } .searchField { grid-column:1/-1; } .filterActions { grid-column:1/-1; justify-content:flex-end; } }
 @media(max-width:680px) {

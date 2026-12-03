@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { createContext, use, useActionState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import type { ListingStatus } from "@/modules/catalog/domain";
@@ -15,7 +16,13 @@ const ListingStatusActionContext = createContext<ListingStatusActionContextValue
 export function ListingStatusFeedback({ action, children }: { action: typeof transitionListingAction; children: ReactNode }) {
   const [state, formAction] = useActionState(action, initialState);
   return <ListingStatusActionContext value={{ formAction }}>
-    {state.message && <p role={state.result === "error" ? "alert" : "status"} className={state.result === "error" ? styles.error : styles.success}>{state.message}</p>}
+    {state.message && <div role={state.result === "error" ? "alert" : "status"} className={state.result === "error" ? styles.error : styles.success}>
+      <p>{state.message}</p>
+      {state.requirements && <ul className={styles.statusRequirements}>
+        {state.requirements.map((requirement) => <li key={`${requirement.field}:${requirement.message}`}><strong>{requirement.label}:</strong> {requirement.message}</li>)}
+      </ul>}
+      {state.listingId && <Link className={styles.statusEditLink} href={`/staff/catalog/${encodeURIComponent(state.listingId)}/edit`}>Open listing editor</Link>}
+    </div>}
     {children}
   </ListingStatusActionContext>;
 }

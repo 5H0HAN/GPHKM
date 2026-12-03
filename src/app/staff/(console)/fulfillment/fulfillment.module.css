@@ -65,7 +65,13 @@
 .recovery h3, .recovery p { margin-top: 0; }
 .recovery .form { margin-top: 4px; }
 .panel:has(.evidenceForm) { margin-top: 14px; }
-.header a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.header :is(a, button, input, select):focus-visible,
+.viewFilter a:focus-visible,
+.pagination a:focus-visible,
+.assignLine :is(button, select):focus-visible,
+.form :is(button, input, select, textarea):focus-visible,
+.evidenceForm :is(button, input):focus-visible,
+.pauseAction select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 800px) { .detailGrid { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; gap: 14px; } }
 @media (max-width: 620px) { .header { flex-direction: column; } .headerCounts { justify-content: flex-start; } .facts div { grid-template-columns: 105px minmax(0,1fr); } }
 .nextStepPanel h3 { margin: 16px 0 6px; font-size: 15px; }
