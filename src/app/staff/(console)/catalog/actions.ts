@@ -8,7 +8,8 @@ import { requireStaffAccess } from "@/server/auth/staff";
 import { logSafeFailure } from "@/server/observability/safe-log";
 import { LISTING_CATEGORY_NAMES, LISTING_LANGUAGES, LISTING_LINK_TYPES, LISTING_LINK_VALIDITIES } from "@/modules/catalog/taxonomy";
 import type { ListingTerms } from "@/modules/catalog/domain";
-import { createDraftListing, transitionListing, updateListing } from "@/server/catalog/admin";
+import { createDraftListing, ListingPublishValidationError, transitionListing, updateListing } from "@/server/catalog/admin";
+import { describeListingPublishBlockers } from "@/modules/catalog/publish-feedback";
 import type { ListingStatus } from "@/modules/catalog/domain";
 import type { ListingStatusActionState } from "./listing-status-action-state";
 
@@ -112,6 +113,13 @@ export async function transitionListingAction(_state: ListingStatusActionState, 
     if (error instanceof Error && error.message === "Unauthorized") redirect("/staff/sign-in");
     if (error instanceof Error && error.message === "Forbidden") {
       return { result: "error", message: "You do not have permission to change listing statuses." };
+    }
+    if (error instanceof ListingPublishValidationError) {
+      logSafeFailure("catalog_listing_status_transition_failed", error, randomUUID(), { reasonCode: "publish-requirements" });
+      return {
+        result: "error", message: "This listing is not ready to publish. Complete these checks:", listingId: id,
+        requirements: describeListingPublishBlockers(error.validationErrors),
+      };
     }
     const reason = error instanceof Error && error.message === "Listing is not ready to publish" ? "publish-requirements"
       : error instanceof Error && error.message === "Invalid listing transition" ? "invalid-transition"

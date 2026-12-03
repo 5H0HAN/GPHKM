@@ -8,6 +8,7 @@ test("staff catalog exposes real website links and announces listing action feed
   const actionForm = await readFile(new URL("../src/app/staff/(console)/catalog/listing-status-action-form.tsx", import.meta.url), "utf8");
   const actionState = await readFile(new URL("../src/app/staff/(console)/catalog/listing-status-action-state.ts", import.meta.url), "utf8");
   const catalogAdmin = await readFile(new URL("../src/server/catalog/admin.ts", import.meta.url), "utf8");
+  const publishFeedback = await readFile(new URL("../src/modules/catalog/publish-feedback.ts", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/app/staff/(console)/catalog/catalog.module.css", import.meta.url), "utf8");
   assert.match(page, /item\.websiteUrl \? <a className=\{styles\.websiteLink\} href=\{item\.websiteUrl\} target="_blank" rel="noopener noreferrer">/);
   assert.match(page, /Website URL not recorded/);
@@ -23,11 +24,19 @@ test("staff catalog exposes real website links and announces listing action feed
   assert.match(action, /revalidatePath\("\/staff\/catalog"\)/);
   assert.doesNotMatch(action, /export async function transitionListingAction[\s\S]*?redirect\("\/staff"\)/);
   assert.match(action, /return \{ result: "success", message: successMessage \}/);
+  assert.match(action, /error instanceof ListingPublishValidationError/);
+  assert.match(action, /requirements: describeListingPublishBlockers\(error\.validationErrors\)/);
+  assert.match(action, /listingId: id/);
   assert.match(actionForm, /useActionState\(action, initialState\)/);
   assert.match(actionForm, /state\.result === "error" \? "alert" : "status"/);
   assert.match(actionForm, /useFormStatus\(\)/);
   assert.match(actionForm, /disabled=\{pending\}/);
   assert.match(actionForm, /ListingStatusActionForm must be inside ListingStatusFeedback/);
+  assert.match(actionForm, /state\.requirements\.map/);
+  assert.match(actionForm, /Open listing editor/);
+  assert.match(publishFeedback, /HIDDEN_WEBSITE_ADDRESS_IN_BUYER_COPY/);
+  assert.match(publishFeedback, /TOPIC_FLAGS_MUST_BE_REVIEWED/);
+  assert.match(publishFeedback, /fieldMessages\[field\]\?\.\[error\.code\] \?\? "Review this listing detail before publishing\."/);
   assert.match(actionState, /result: "success" \| "error" \| null/);
   assert.match(catalogAdmin, /if \(row\.status === next\) return \{ id, status: next, unchanged: true \}/);
   assert.match(page, /error\.message === "Unauthorized"\) redirect\("\/staff\/sign-in"\)/);

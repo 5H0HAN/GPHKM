@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useActionState, useEffect, useRef, useState } from "react";
 import type { getStagedImportRows } from "@/server/catalog/imports";
 import { buildImportReviewItems } from "@/modules/catalog/import-review";
+import { buildImportPublicationChecks } from "@/modules/catalog/import-publication";
+import { LISTING_COUNTRIES } from "@/modules/catalog/countries";
 import styles from "../../../catalog/catalog.module.css";
 import layout from "../imports.module.css";
 import { ImportActionForm } from "../action-form";
@@ -16,12 +18,12 @@ import {
 type ImportRow = Awaited<ReturnType<typeof getStagedImportRows>>["rows"][number];
 
 const fields = [
-  ["websiteUrl", "Website URL"], ["title", "Title"], ["description", "Description"], ["countryCode", "Country"],
+  ["websiteUrl", "Website URL"], ["title", "Title"], ["description", "Description"], ["countryCode", "Traffic"],
   ["turnaroundDays", "Turnaround days"],
 ] as const;
 
 const comparisonFields = [
-  ["websiteUrl", "Website URL"], ["title", "Title"], ["description", "Description"], ["countryCode", "Country"],
+  ["websiteUrl", "Website URL"], ["title", "Title"], ["description", "Description"], ["countryCode", "Traffic"],
   ["primaryLanguage", "Language"], ["categories", "Categories"], ["linkType", "Link type"], ["linkValidity", "Placement term"],
   ["turnaroundDays", "Turnaround"], ["allowsSportsAndGaming", "Sports and gaming"], ["allowsPharmacy", "Pharmacy"],
   ["allowsCrypto", "Crypto"], ["allowsForeignLanguage", "Foreign language"], ["sponsoredContentMarking", "Sponsored marking"],
@@ -55,10 +57,11 @@ function correctionControlId(rowId: string, field: string) {
   return `import-row-${rowId}-${field === "categories" ? "platformCategory" : field}`;
 }
 
-export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeStatus }: {
+export function ImportStagedRow({ row, batchId, supplierId, supplierActive, pageNumber, activeStatus }: {
   row: ImportRow;
   batchId: string;
   supplierId: string;
+  supplierActive: boolean;
   pageNumber: number;
   activeStatus: string;
 }) {
@@ -98,12 +101,15 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
   const hiddenMatchCount = skippedRow?.hiddenMatchCount ?? (correction ? Math.max(0, correction.duplicateOfListingIds.length - duplicateMatches.length) : row.hiddenMatchCount);
   const reviewItems = buildImportReviewItems({ status: currentStatus, values, errors, warnings, platformCategories,
     retailPriceSaved: Boolean(proposedRetailPriceUsd), duplicateOfRow });
+  const publicationChecks = buildImportPublicationChecks(values);
   const editable = currentStatus !== "APPLIED" && currentStatus !== "REJECTED";
   const updateReady = currentStatus === "DUPLICATE_REVIEW" && errors.length === 0 && warnings.every((warning) => warning === "POSSIBLE_DUPLICATE_DOMAIN");
   const normalized = (field: string) => {
     const value = originalValues[field] ?? values[field];
     return typeof value === "boolean" ? value ? "yes" : "no" : String(value ?? "");
   };
+  const rawTraffic = normalized("countryCode").trim();
+  const trafficCode = LISTING_COUNTRIES.find(({ code, name }) => code === rawTraffic.toUpperCase() || name.toLocaleLowerCase("en-US") === rawTraffic.toLocaleLowerCase("en-US"))?.code ?? "";
   const booleanValue = (field: string) => {
     const value = values[field] ?? originalValues[field];
     if (typeof value === "boolean") return value ? "true" : "false";
@@ -114,12 +120,12 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
   };
   const priceSaved = Boolean(proposedRetailPriceUsd);
   const hasWebsite = typeof values.websiteUrl === "string" && values.websiteUrl.trim().length > 0;
-  const canCreateDraft = currentStatus === "READY" && categoryConfirmed && priceSaved;
-  const importUnavailableReason = reviewItems.length
-    ? `Resolve ${reviewItems.length} review item${reviewItems.length === 1 ? "" : "s"} to enable import.`
-    : "Complete review and save the row details to enable import.";
+  const canCreateDraft = supplierActive && currentStatus === "READY" && categoryConfirmed && priceSaved;
+  const importUnavailableReason = !supplierActive ? "Activate the supplier before creating new drafts."
+    : reviewItems.length ? `Resolve ${reviewItems.length} review item${reviewItems.length === 1 ? "" : "s"} to create this draft.`
+      : "Complete review and save the row details to create an unpublished draft.";
   const rowMessage = correctionSaved && correction
-    ? canCreateDraft ? "Row saved. It is ready to import as an unpublished draft."
+    ? canCreateDraft ? "Row saved. It is ready to create an unpublished draft."
       : currentStatus === "DUPLICATE_REVIEW" ? "Row saved. Review the website match and record a decision before importing."
         : `Row saved. ${reviewItems.length} item${reviewItems.length === 1 ? " still needs" : "s still need"} attention.`
     : null;
@@ -151,7 +157,7 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
         <p className={layout.rowWebsite}>{String(values.websiteUrl || "Website URL not provided")}</p>
         {row.duplicateDecision && currentStatus === row.status && <small className={styles.decision}>{row.duplicateDecision.replaceAll("_", " ")}</small>}
       </div>
-      <span className={`${styles.status} ${layout.rowStatus}`}>{currentStatus.replaceAll("_", " ")}</span>
+      <span className={`${styles.status} ${layout.rowStatus}`}>{currentStatus === "READY" ? "Ready for draft" : currentStatus.replaceAll("_", " ")}</span>
     </header>
     <div className={layout.importRowGrid}>
       <div className={layout.importRowMain}>
@@ -169,6 +175,10 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
               : hasWebsite ? "No listing matched this website when the batch was staged. A fresh conflict check runs when you import."
                 : "Correct the website URL before checking supplier inventory and marketplace listings."}</small>
       </section>
+      {currentStatus !== "APPLIED" && publicationChecks.length > 0 && <section className={layout.publishChecklist} aria-label="Checks before publishing">
+        <strong>Before publishing this draft</strong>
+        <ul>{publicationChecks.map((check) => <li key={check.label}><b>{check.label}:</b> {check.message}</li>)}</ul>
+      </section>}
       {reviewItems.length > 0 ? <details className={layout.reviewItems}>
         <summary>{reviewItems.length} review item{reviewItems.length === 1 ? "" : "s"} to resolve</summary>
         <ul>{reviewItems.map((item) => <li key={`${item.section}-${item.field ?? item.label}`}>
@@ -177,7 +187,7 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
             {item.section === "decisions" ? "Open decision" : "Open correction"}
           </button>
         </li>)}</ul>
-      </details> : <p>{currentStatus === "READY" ? "All required listing details are ready." : "No outstanding review items."}</p>}
+      </details> : <p>{currentStatus === "READY" ? "Ready to create an unpublished draft." : "No outstanding review items."}</p>}
       {rowMessage && <p className={`${layout.rowFeedback} ${layout.rowFeedbackSuccess}`} role="status">{rowMessage}</p>}
       {correctionError && <p className={`${layout.rowFeedback} ${layout.rowFeedbackError}`} role="alert">Couldn’t save this row. Review its values and try again.</p>}
       {singleResult?.kind === "error" && <p className={`${layout.rowFeedback} ${layout.rowFeedbackError}`} role="alert">{singleResult.message}</p>}
@@ -197,7 +207,7 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
       </section>}
       </div>
       <aside className={layout.importRowActions} aria-label={`Actions for row ${row.rowNumber}`}>
-        {currentStatus === "READY" && <label className={layout.bulkSelect}><input form="apply-form" type="checkbox" name="reviewedRow" value={`${row.id}:${rowVersion}`} />Select for batch import</label>}
+        {currentStatus === "READY" && <label className={layout.bulkSelect}><input form="apply-form" type="checkbox" name="reviewedRow" value={`${row.id}:${rowVersion}`} disabled={!supplierActive || !categoryConfirmed || !priceSaved} />Select for batch import</label>}
         {currentStatus !== "APPLIED" && currentStatus !== "REJECTED" && <>
           <form action={singleApplyAction} onSubmit={() => setLastAction("apply")}>
             <input type="hidden" name="batchId" value={batchId} />
@@ -248,7 +258,9 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
           <input type="hidden" name="batchId" value={batchId} /><input type="hidden" name="rowId" value={row.id} />
           <p className={layout.sourceCategory}>Supplier category: <strong>{String(originalValues.categories ?? "Not provided")}</strong>. Map it to GPHKM categories below; the supplier label stays in the import record.</p>
           <div className={styles.correctGrid}>
-            {fields.map(([field, label]) => <label key={field}>{field === "countryCode" ? "Country code (2 letters)" : label}<input id={correctionControlId(row.id, field)} name={`field_${field}`} defaultValue={normalized(field)} maxLength={field === "description" ? 4000 : field === "countryCode" ? 2 : 2048} aria-invalid={fieldIssue(field) ? true : undefined} aria-describedby={fieldIssue(field) ? `${correctionControlId(row.id, field)}-review` : undefined} />{fieldIssueHint(field)}</label>)}
+            {fields.map(([field, label]) => field === "countryCode"
+              ? <label key={field}>Traffic<select id={correctionControlId(row.id, field)} name={`field_${field}`} defaultValue={trafficCode} aria-invalid={fieldIssue(field) ? true : undefined} aria-describedby={fieldIssue(field) ? `${correctionControlId(row.id, field)}-review` : undefined}><option value="">Choose traffic country</option>{LISTING_COUNTRIES.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}</select>{fieldIssueHint(field)}</label>
+              : <label key={field}>{label}<input id={correctionControlId(row.id, field)} name={`field_${field}`} defaultValue={normalized(field)} maxLength={field === "description" ? 4000 : 2048} aria-invalid={fieldIssue(field) ? true : undefined} aria-describedby={fieldIssue(field) ? `${correctionControlId(row.id, field)}-review` : undefined} />{fieldIssueHint(field)}</label>)}
             <label>Language<select id={correctionControlId(row.id, "primaryLanguage")} name="field_primaryLanguage" defaultValue={normalized("primaryLanguage")} aria-invalid={fieldIssue("primaryLanguage") ? true : undefined} aria-describedby={fieldIssue("primaryLanguage") ? `${correctionControlId(row.id, "primaryLanguage")}-review` : undefined}><option value="">Choose language</option>{LISTING_LANGUAGES.map((language) => <option key={language} value={language}>{language}</option>)}</select>{fieldIssueHint("primaryLanguage")}</label>
             <label>GPHKM categories<select id={correctionControlId(row.id, "categories")} name="platformCategory" multiple size={4} defaultValue={platformCategories} aria-invalid={fieldIssue("categories") ? true : undefined} aria-describedby={fieldIssue("categories") ? `${correctionControlId(row.id, "categories")}-review` : undefined}>{LISTING_CATEGORY_NAMES.map((category) => <option key={category} value={category}>{category}</option>)}</select><small>Choose 1–7 GPHKM categories for this row. The supplier’s original label is preserved separately.</small>{fieldIssueHint("categories")}</label>
             <label>Link type<select id={correctionControlId(row.id, "linkType")} name="field_linkType" defaultValue={normalized("linkType")} aria-invalid={fieldIssue("linkType") ? true : undefined} aria-describedby={fieldIssue("linkType") ? `${correctionControlId(row.id, "linkType")}-review` : undefined}><option value="">Choose link type</option>{LISTING_LINK_TYPES.map((type) => <option key={type} value={type}>{LISTING_LINK_TYPE_LABELS[type]}</option>)}</select>{fieldIssueHint("linkType")}</label>
@@ -267,7 +279,7 @@ export function ImportStagedRow({ row, batchId, supplierId, pageNumber, activeSt
         {currentStatus === "DUPLICATE_REVIEW" && <ImportActionForm action={decideDuplicateAction} className={styles.decisionForm}>
           <input type="hidden" name="batchId" value={batchId} /><input type="hidden" name="rowId" value={row.id} /><input type="hidden" name="page" value={pageNumber} /><input type="hidden" name="status" value={activeStatus} />
           <label>Duplicate decision<select name="decision" defaultValue="KEEP_SEPARATE"><option value="KEEP_SEPARATE">Keep as a separate listing</option><option value="REJECT">Reject this row</option></select></label>
-          <label>Reason<input name="reason" required maxLength={1000} /></label><button type="submit">Record decision</button>
+          <label>Reason<input name="reason" required maxLength={1000} /><small>Record a brief business reason. Avoid customer or supplier contact details.</small></label><button type="submit">Record decision</button>
         </ImportActionForm>}
         {currentStatus !== "DUPLICATE_REVIEW" && <ImportActionForm action={rejectImportRowAction} className={styles.rejectForm}>
           <input type="hidden" name="batchId" value={batchId} /><input type="hidden" name="rowId" value={row.id} /><input type="hidden" name="page" value={pageNumber} /><input type="hidden" name="status" value={activeStatus} />

@@ -98,6 +98,9 @@ export async function POST(request: Request) {
     }
     return redirectToStaff(`/staff/suppliers/imports/${result.batchId}?staged=${result.rowCount}`);
   } catch (error) {
+    if (error instanceof Error && error.message === "SUPPLIER_INACTIVE") {
+      return redirectToStaff("/staff/suppliers/imports?error=supplier-inactive");
+    }
     if (error instanceof Error && error.message === "IMPORT_XLSX_PARSER_BUSY") {
       return redirectToStaff("/staff/suppliers/imports?error=busy");
     }
