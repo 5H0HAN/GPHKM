@@ -216,7 +216,7 @@ function CatalogRowDetails({ listing }: { listing: CustomerListing }) {
       onClick={(event) => {
         if (event.detail > 0 && opened) { setOpened(false); setFocused(false); event.currentTarget.blur(); }
         else setOpened(true);
-      }} onKeyDown={(event) => { if (event.key === "Escape") { setOpened(false); setFocused(false); event.currentTarget.blur(); } }}>
+      }} onKeyDown={(event) => { if (event.key === "Escape") { setOpened(false); setFocused(false); setHovered(false); event.currentTarget.blur(); } }}>
       Details
     </button>
     <div id={`catalog-row-details-${listing.id}`} className="catalogRowDetailsPanel" hidden={!expanded} role="group" aria-label={`Details for ${listing.title}`}>
@@ -264,7 +264,7 @@ function CatalogListingRow({ listing, item, stale, disabled, cartBusy, onToggle,
         : <span className="catalogHiddenSite">Website address hidden · revealed after a qualifying wallet recharge</span>}</div>
       <div className="catalogRowPlacement"><span>Placement</span><strong>{linkTypeLabel[listing.linkType]} · {validityLabel[listing.linkValidity]}</strong><small>About {listing.turnaroundDays} days</small></div>
       <div className="catalogRowLocale"><span>Primary language</span><strong>{listing.primaryLanguage}</strong><span>Traffic</span><strong>{countryName(listing.countryCode)}</strong><ul className="catalogRowCategories" aria-label="Website categories">{listing.categories.slice(0, 2).map((category) => <li key={category}>{category}</li>)}{listing.categories.length > 2 && <li>+{listing.categories.length - 2} more</li>}</ul></div>
-      <div className="catalogRowMetrics"><span>Approved metrics</span>{presentMetrics.length ? <div>{presentMetrics.slice(0, 3).map(({ metric, shortLabel }) => <span className="catalogRowMetric" key={`${metric.provider}-${metric.metricScope}-${metric.observedOn}`}><strong>{shortLabel}</strong> {metric.value === null ? "—" : formatMetric(metric.value)}</span>)}</div> : <small>Not available</small>}</div>
+      <div className="catalogRowMetrics"><span>Approved metrics</span>{presentMetrics.length ? <div>{presentMetrics.slice(0, 3).map(({ metric, shortLabel }) => <span className="catalogRowMetric" key={`${metric.provider}-${metric.metricScope}-${metric.observedOn}`}><strong>{shortLabel}</strong> {metric.value === null ? "—" : formatMetric(metric.value)} <small>{metricScopeLabel(metric.metricScope)}</small></span>)}</div> : <small>Not available</small>}</div>
       <CatalogRowDetails listing={listing} />
     </div>
     {stale && <div className="catalogCartChanged" role="status"><span>This listing’s price or terms changed since it was added.</span><button type="button" disabled={cartBusy} onClick={onReviewCurrent}>Review and accept current terms</button></div>}

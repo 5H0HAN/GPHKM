@@ -8,6 +8,7 @@ import {
   customerCatalogPagination,
   customerCatalogSort,
 } from "../src/modules/catalog/customer-query.ts";
+import { LISTING_COUNTRIES, countryName } from "../src/modules/catalog/countries.ts";
 
 test("customer catalog accepts only its bounded page sizes and sort allowlist", () => {
   assert.deepEqual(CUSTOMER_CATALOG_PAGE_SIZES, [20, 50, 100]);
@@ -37,4 +38,18 @@ test("customer catalog pagination clamps pages and computes stable bounded offse
   assert.equal(customerCatalogPagination("999", 121, 50).page, 3);
   assert.equal(customerCatalogPagination("1e3", 121, 50).page, 1);
   assert.equal(customerCatalogPagination(1, -4, 20).pageCount, 1);
+});
+
+
+test("country labels and sorting stay stable across server and browser ICU versions", () => {
+  assert.equal(countryName("fk"), "Falkland Islands");
+  assert.equal(countryName("us"), "United States");
+  assert.equal(new Set(LISTING_COUNTRIES.map(({ code }) => code)).size, LISTING_COUNTRIES.length);
+  const names = LISTING_COUNTRIES.map(({ name }) => name);
+  const sorted = [...names].sort((left, right) => {
+    const a = left.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const b = right.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+  assert.deepEqual(names, sorted);
 });

@@ -143,7 +143,17 @@ test("catalog row details support mouse hover, keyboard focus, and a closing tou
   assert.match(details, /onPointerEnter=\{\(event\) => \{ if \(event\.pointerType === "mouse"\) setHovered\(true\); \}\}/);
   assert.match(details, /onPointerLeave=\{\(event\) => \{ if \(event\.pointerType === "mouse"\) setHovered\(false\); \}\}/);
   assert.match(details, /if \(event\.detail > 0 && opened\) \{ setOpened\(false\); setFocused\(false\); event\.currentTarget\.blur\(\); \}\s*else setOpened\(true\)/);
-  assert.match(details, /onKeyDown=\{\(event\) => \{ if \(event\.key === "Escape"\) \{ setOpened\(false\); setFocused\(false\); event\.currentTarget\.blur\(\); \} \}\}/);
+  assert.match(details, /onKeyDown=\{\(event\) => \{ if \(event\.key === "Escape"\) \{ setOpened\(false\); setFocused\(false\); setHovered\(false\); event\.currentTarget\.blur\(\); \} \}\}/);
   assert.match(details, /<div><span>Traffic<\/span><strong>\{countryName\(listing\.countryCode\)\}<\/strong><\/div>/);
   assert.match(source, /<span>Traffic<\/span><strong>\{countryName\(listing\.countryCode\)\}<\/strong>/);
+});
+
+
+test("catalog row metrics show scope and details panel keeps a continuous hover path", async () => {
+  const source = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
+  const css = await readFile(new URL("../src/app/customer/customer.module.css", import.meta.url), "utf8");
+  const row = source.slice(source.indexOf("function CatalogListingRow"), source.indexOf("export function CatalogBrowser"));
+
+  assert.match(row, /<small>\{metricScopeLabel\(metric\.metricScope\)\}<\/small>/);
+  assert.match(css, /\.marketplaceRowsScope :global\(\.catalogRowDetailsPanel\) \{ position:absolute; top:100%;/);
 });
