@@ -61,11 +61,13 @@ export const listing = pgTable("marketplace_listing", {
   writingFinalDraftCents: numeric("writing_final_draft_cents", { precision: 20, scale: 0 }),
   buyerRequirements: text("buyer_requirements"),
   status: catalogListingStatus("status").notNull().default("DRAFT"),
+  customerPriorityPinned: boolean("customer_priority_pinned").notNull().default(false),
   revision: integer("revision").notNull().default(1),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("marketplace_listing_status_idx").on(t.status, t.updatedAt),
+  index("marketplace_listing_customer_priority_idx").on(t.customerPriorityPinned.desc(), t.retailPriceCents, t.id).where(sql`${t.status} = 'LIVE'`),
   check("marketplace_listing_title_length", sql`length(btrim(${t.title})) between 1 and 120`),
   check("marketplace_listing_description_length", sql`length(${t.description}) between 1 and 4000`),
   check("marketplace_listing_country_code", sql`${t.countryCode} ~ '^[A-Z]{2}$'`),

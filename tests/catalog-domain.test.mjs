@@ -6,7 +6,7 @@ const { LISTING_CATEGORY_NAMES } = await import("../src/modules/catalog/taxonomy
 
 const listing = {
   id: "listing-1", revision: 3, status: "LIVE", commercialSource: "SUPPLIER_SOURCED", supplierId: "supplier-secret",
-  fulfillmentSupplierId: "supplier-secret", sourceCostCents: 7000, urlVisibleWithoutRecharge: false,
+  fulfillmentSupplierId: "supplier-secret", sourceCostCents: 7000, customerPriorityPinned: true, urlVisibleWithoutRecharge: false,
   title: "Technology site", description: "A reviewed placement", websiteUrl: "https://example.com/",
   countryCode: "US", primaryLanguage: "English", categories: ["Technology & Gadgets"], retailPriceCents: 12000,
   linkType: "DOFOLLOW", linkValidity: "PERMANENT", turnaroundDays: 14, allowsSportsAndGaming: false,
@@ -27,6 +27,7 @@ test("customer projection is explicit and withholds URLs without access", () => 
   assert.equal("supplierName" in result, false);
   assert.equal("commercialSource" in result, false);
   assert.equal("sourceCostCents" in result, false);
+  assert.equal("customerPriorityPinned" in result, false);
   assert.deepEqual(result.metrics.map((metric) => [metric.provider, metric.metricScope]), [
     ["OPEN_PAGE_RANK", "REGISTERED_DOMAIN"], ["OPEN_PAGE_RANK", "HOST"],
   ]);

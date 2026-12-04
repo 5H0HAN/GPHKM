@@ -6,26 +6,38 @@ import { canApplyCartHydration, resolveCatalogStep } from "../src/modules/orders
 test("catalog filters and pagination preserve native link navigation", async () => {
   const source = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../src/app/customer/customer.module.css", import.meta.url), "utf8");
+  const page = await readFile(new URL("../src/app/customer/catalog/page.tsx", import.meta.url), "utf8");
   const filters = source.slice(source.indexOf("export function CatalogFilters"), source.indexOf("export function CatalogPagination"));
   const pagination = source.slice(source.indexOf("export function CatalogPagination"));
 
-  assert.match(filters, /<Link href=\{`\/customer\/catalog\?organizationId=/);
+  assert.match(filters, /<form className="catalogFilters" onSubmit=\{apply\}>/);
   assert.doesNotMatch(filters, /<button[^>]*onClick=\{\(\) => router\.push/);
-  assert.match(pagination, /function pageHref\(nextPage: number\)/);
-  assert.match(pagination, /<Link href=\{pageHref\(page - 1\)\}>Previous<\/Link>/);
-  assert.match(pagination, /<Link href=\{pageHref\(page \+ 1\)\}>Next<\/Link>/);
-  assert.match(pagination, /params\.set\("q", search\)/);
-  assert.match(pagination, /params\.set\("category", category\)/);
+  assert.match(pagination, /customerCatalogHref\(\{ \.\.\.state, page: 1 \}\)/);
+  assert.match(pagination, /customerCatalogHref\(\{ \.\.\.state, page: page - 1 \}\)/);
+  assert.match(pagination, /customerCatalogHref\(\{ \.\.\.state, page: page \+ 1 \}\)/);
+  assert.match(source, /if \(state\.search\) params\.set\("q", state\.search\)/);
+  assert.match(source, /if \(state\.category\) params\.set\("category", state\.category\)/);
   assert.match(filters, /name="country"/);
   assert.match(filters, /name="language"/);
   assert.match(filters, /name="doFollowOnly"/);
-  assert.match(pagination, /params\.set\("country", country\)/);
-  assert.match(pagination, /params\.set\("language", language\)/);
-  assert.match(pagination, /params\.set\("doFollowOnly", "1"\)/);
+  assert.match(source, /if \(state\.country\) params\.set\("country", state\.country\)/);
+  assert.match(source, /if \(state\.language\) params\.set\("language", state\.language\)/);
+  assert.match(source, /if \(state\.doFollowOnly\) params\.set\("doFollowOnly", "1"\)/);
+  assert.match(source, /pageSize: String\(state\.pageSize\), sort: state\.sort/);
+  assert.match(source, /aria-label="Listing layout"/);
+  assert.match(source, /aria-label="Listings per page"/);
+  assert.match(source, /aria-label="Sort listings"/);
+  assert.match(source, /aria-current=\{state\.layout === "rows" \? "page" : undefined\}/);
   const customerQuery = await readFile(new URL("../src/server/catalog/customer.ts", import.meta.url), "utf8");
   assert.match(customerQuery, /eq\(listing\.countryCode, country\)/);
   assert.match(customerQuery, /eq\(listing\.primaryLanguage, language\)/);
   assert.match(customerQuery, /eq\(listing\.linkType, "DOFOLLOW"\)/);
+  assert.match(customerQuery, /orderBy\(desc\(listing\.customerPriorityPinned\), sortOrder, asc\(listing\.id\)\)/);
+  assert.match(customerQuery, /limit\(pagination\.pageSize\)\.offset\(listingIds \? 0 : pagination\.offset\)/);
+  assert.doesNotMatch(customerQuery, /customerPriorityPinned:\s*listing\.customerPriorityPinned/);
+  assert.match(page, /customerCatalogPageSize\(firstQueryValue\(params\.pageSize\)\)/);
+  assert.match(page, /customerCatalogSort\(firstQueryValue\(params\.sort\)\)/);
+  assert.match(page, /customerCatalogLayout\(firstQueryValue\(params\.layout\)\)/);
   assert.match(source, /useEffect\(\(\) => \{ if \(error\) errorRef\.current\?\.focus\(\); \}, \[error\]\)/);
   assert.match(source, /role="alert" tabIndex=\{-1\}/);
   assert.match(styles, /catalogPagination a:focus-visible/);
@@ -72,7 +84,7 @@ test("marketplace navigation opens listings while the floating cart explicitly o
   assert.match(catalog, /async function removeSelected\(listingId: string\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
   assert.match(catalog, /async function clearCart\(\) \{\s*if \(cartBusy \|\| !cartLoaded\) return;\s*cartDraftRevisionRef\.current \+= 1/);
   assert.match(catalog, /if \(nextStep === "browse"\) \{\s*if \(!hasPendingOffPageDraft\)/);
-  assert.match(catalog, /params\.set\("view", "marketplace"\)/);
+  assert.match(catalog, /view: "marketplace"/);
   assert.match(catalog, /sessionStorage\.setItem\(cartStepStorageKey\(organizationId\), nextStep\)/);
   assert.match(catalog, /url\.searchParams\.delete\("view"\)/);
   assert.match(cart, /href=\{`\/customer\/catalog\?organizationId=\$\{encodeURIComponent\(organizationId\)\}&view=\$\{isMarketplace \? "marketplace" : "details"\}`\}/);
@@ -122,4 +134,16 @@ test("clear-cart confirmation uses a full-width review row and defaults focus to
   assert.match(styles, /catalogClearCartConfirm\) \{ border: 1px solid var\(--error\); background: var\(--error-soft\);/);
   assert.match(styles, /catalogClearCartConfirmationActions\) \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
   assert.match(styles, /catalogClearCartConfirmationActions button\) \{ grid-column: auto; width: 100%; \}/);
+});
+
+test("catalog row details support mouse hover, keyboard focus, and a closing touch control", async () => {
+  const source = await readFile(new URL("../src/app/customer/catalog-browser.tsx", import.meta.url), "utf8");
+  const details = source.slice(source.indexOf("function CatalogRowDetails"), source.indexOf("function CatalogListingRow"));
+
+  assert.match(details, /onPointerEnter=\{\(event\) => \{ if \(event\.pointerType === "mouse"\) setHovered\(true\); \}\}/);
+  assert.match(details, /onPointerLeave=\{\(event\) => \{ if \(event\.pointerType === "mouse"\) setHovered\(false\); \}\}/);
+  assert.match(details, /if \(event\.detail > 0 && opened\) \{ setOpened\(false\); setFocused\(false\); event\.currentTarget\.blur\(\); \}\s*else setOpened\(true\)/);
+  assert.match(details, /onKeyDown=\{\(event\) => \{ if \(event\.key === "Escape"\) \{ setOpened\(false\); setFocused\(false\); event\.currentTarget\.blur\(\); \} \}\}/);
+  assert.match(details, /<div><span>Traffic<\/span><strong>\{countryName\(listing\.countryCode\)\}<\/strong><\/div>/);
+  assert.match(source, /<span>Traffic<\/span><strong>\{countryName\(listing\.countryCode\)\}<\/strong>/);
 });

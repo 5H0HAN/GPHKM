@@ -3,8 +3,9 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { listStaffListings } from "@/server/catalog/admin";
 import { LISTING_STATUSES, type ListingStatus } from "@/modules/catalog/domain";
-import { transitionListingAction } from "./actions";
+import { setListingPinAction, transitionListingAction } from "./actions";
 import { ListingStatusActionForm, ListingStatusFeedback } from "./listing-status-action-form";
+import { ListingPinActionForm } from "./listing-pin-action-form";
 import styles from "./catalog.module.css";
 
 const actionsByStatus: Record<ListingStatus, ListingStatus[]> = {
@@ -118,6 +119,7 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
                   label={actionLabel(nextStatus, item.status)}
                   primary={nextStatus === "LIVE" || nextStatus === "REVIEW"}
                 />)}
+                {(item.status === "LIVE" || item.customerPriorityPinned) && <ListingPinActionForm listingId={item.id} listingTitle={item.title} pinned={item.customerPriorityPinned} action={setListingPinAction} />}
               </div>
             </td>
           </tr>)}</tbody>

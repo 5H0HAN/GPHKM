@@ -1534,6 +1534,13 @@
       "when": 1796170200000,
       "tag": "0218_superadmin_customer_browsing_policy_toggle",
       "breakpoints": true
+    },
+    {
+      "idx": 219,
+      "version": "7",
+      "when": 1796409952159,
+      "tag": "0219_customer_catalog_priority",
+      "breakpoints": true
     }
   ]
 }

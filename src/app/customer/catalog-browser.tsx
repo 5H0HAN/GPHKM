@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import styles from "./customer.module.css";
 import type { CustomerListing } from "@/modules/catalog/domain";
 import { LISTING_COUNTRIES, countryName } from "@/modules/catalog/countries";
 import { CHECKOUT_DISCLOSURES } from "@/modules/orders/checkout";
@@ -12,6 +13,14 @@ import { RichArticleView } from "@/components/rich-article-view";
 import { normalizeRichArticle, richArticleHasText } from "@/modules/orders/rich-article";
 import { validateCustomerCartDraft } from "@/modules/orders/cart";
 import { canApplyCartHydration, resolveCatalogStep, type CatalogStep, type CatalogViewIntent } from "@/modules/orders/catalog-navigation";
+import {
+  CUSTOMER_CATALOG_PAGE_SIZES,
+  CUSTOMER_CATALOG_SORTS,
+  customerCatalogPageSize,
+  customerCatalogSort,
+  type CustomerCatalogLayout,
+  type CustomerCatalogSort,
+} from "@/modules/catalog/customer-query";
 
 type ItemDraft = {
   targetUrl: string;
@@ -146,9 +155,121 @@ function ListingRequirements({ listing, showOverview = false }: { listing: Custo
 
 type CatalogFilterProps = {
   search: string; category: string; country: string; language: string; doFollowOnly: boolean;
+  pageSize: number; sort: CustomerCatalogSort; layout: CustomerCatalogLayout;
   categories: readonly string[]; languages: readonly string[];
 };
 type CatalogPageProps = Omit<CatalogFilterProps, "categories" | "languages"> & { page: number; pageCount: number; total: number };
+type CatalogNavigationState = Omit<CatalogPageProps, "pageCount" | "total"> & { organizationId: string };
+
+function customerCatalogHref(state: CatalogNavigationState) {
+  const params = new URLSearchParams({ organizationId: state.organizationId, view: "marketplace", page: String(state.page), pageSize: String(state.pageSize), sort: state.sort });
+  if (state.layout === "cards") params.set("layout", "cards");
+  if (state.search) params.set("q", state.search);
+  if (state.category) params.set("category", state.category);
+  if (state.country) params.set("country", state.country);
+  if (state.language) params.set("language", state.language);
+  if (state.doFollowOnly) params.set("doFollowOnly", "1");
+  return `/customer/catalog?${params.toString()}`;
+}
+
+function CatalogBrowseControls({ state, onNavigate }: {
+  state: CatalogNavigationState;
+  onNavigate: (next: CatalogNavigationState) => void;
+}) {
+  return <div className="catalogBrowseBar">
+    <div className="catalogLayoutSwitch" role="group" aria-label="Listing layout">
+      <span>View</span>
+      <Link href={customerCatalogHref({ ...state, page: 1, layout: "rows" })} aria-current={state.layout === "rows" ? "page" : undefined}>Rows</Link>
+      <Link href={customerCatalogHref({ ...state, page: 1, layout: "cards" })} aria-current={state.layout === "cards" ? "page" : undefined}>Cards</Link>
+    </div>
+    <label className="catalogBrowseSelect"><span>Sort listings</span><select aria-label="Sort listings" value={state.sort} onChange={(event) => onNavigate({ ...state, page: 1, sort: customerCatalogSort(event.currentTarget.value) })}>
+      {CUSTOMER_CATALOG_SORTS.map((value) => <option value={value} key={value}>{value === "price-asc" ? "Price: low to high"
+        : value === "price-desc" ? "Price: high to low"
+          : value === "title-asc" ? "Website: A to Z"
+            : value === "title-desc" ? "Website: Z to A"
+              : value === "language-asc" ? "Language: A to Z"
+                : value === "language-desc" ? "Language: Z to A"
+                  : value === "link-type-asc" ? "Link type: A to Z"
+                    : value === "link-type-desc" ? "Link type: Z to A"
+                      : value === "turnaround-asc" ? "Turnaround: shortest first" : "Turnaround: longest first"}</option>)}
+    </select></label>
+    <label className="catalogBrowseSelect"><span>Listings per page</span><select aria-label="Listings per page" value={state.pageSize} onChange={(event) => onNavigate({ ...state, page: 1, pageSize: customerCatalogPageSize(event.currentTarget.value) })}>
+      {CUSTOMER_CATALOG_PAGE_SIZES.map((value) => <option value={value} key={value}>{value} rows</option>)}
+    </select></label>
+  </div>;
+}
+
+function CatalogRowDetails({ listing }: { listing: CustomerListing }) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const expanded = hovered || focused || opened;
+  const presentMetrics = metricProviders.flatMap(({ provider, label, shortLabel }) => listing.metrics
+    .filter((metric) => metric.provider === provider).map((metric) => ({ metric, label, shortLabel })));
+  return <div className="catalogRowDetails"
+    onPointerEnter={(event) => { if (event.pointerType === "mouse") setHovered(true); }}
+    onPointerLeave={(event) => { if (event.pointerType === "mouse") setHovered(false); }}
+    onFocusCapture={() => setFocused(true)} onBlurCapture={(event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setFocused(false); setOpened(false); }
+    }}>
+    <button type="button" className="catalogRowDetailsTrigger" aria-expanded={expanded} aria-controls={`catalog-row-details-${listing.id}`}
+      onClick={(event) => {
+        if (event.detail > 0 && opened) { setOpened(false); setFocused(false); event.currentTarget.blur(); }
+        else setOpened(true);
+      }} onKeyDown={(event) => { if (event.key === "Escape") { setOpened(false); setFocused(false); event.currentTarget.blur(); } }}>
+      Details
+    </button>
+    <div id={`catalog-row-details-${listing.id}`} className="catalogRowDetailsPanel" hidden={!expanded} role="group" aria-label={`Details for ${listing.title}`}>
+      <h3>Placement details</h3>
+      <p className="catalogRowDescription">{listing.description}</p>
+      <ul className="catalogCategories" aria-label="Website categories">{listing.categories.map((category) => <li key={category}>{category}</li>)}</ul>
+      <div className="catalogQuickFacts" aria-label="Placement overview">
+        <div><span>Primary language</span><strong>{listing.primaryLanguage}</strong></div>
+        <div><span>Traffic</span><strong>{countryName(listing.countryCode)}</strong></div>
+        <div><span>Link type</span><strong>{linkTypeLabel[listing.linkType]}</strong></div>
+        <div><span>Placement term</span><strong>{validityLabel[listing.linkValidity]}</strong></div>
+        <div><span>Turnaround</span><strong>About {listing.turnaroundDays} days</strong></div>
+      </div>
+      <section className="catalogMetrics" aria-label="Approved domain metrics">
+        <div className="catalogMetricsHeader"><h3>Domain metrics</h3><span>Source-attributed observations</span></div>
+        {presentMetrics.length ? <div className="catalogMetricGrid">{presentMetrics.map(({ metric, label, shortLabel }) => <div className="catalogMetric" key={`${metric.provider}-${metric.metricScope}-${metric.observedOn}-${metric.value}`}>
+          <span className="catalogMetricLabel" title={label}>{shortLabel}</span>
+          <div className="catalogMetricReading"><strong>{metric.value === null ? "—" : formatMetric(metric.value)}</strong>
+            <small>{metricScopeLabel(metric.metricScope)}{formatMetricDate(metric.observedOn) ? ` · ${formatMetricDate(metric.observedOn)}` : ""}</small>
+            {metric.attributionText && <span>{metric.attributionText}</span>}
+          </div>
+        </div>)}</div> : <p className="catalogNoMetrics">No approved domain metrics are available for this listing yet.</p>}
+      </section>
+      <section className="catalogTrendUnavailable" aria-label="Traffic trend">
+        <h4>Traffic trend</h4><p>No approved traffic history is available for this listing yet.</p>
+      </section>
+      <ListingRequirements listing={listing} showOverview />
+    </div>
+  </div>;
+}
+
+function CatalogListingRow({ listing, item, stale, disabled, cartBusy, onToggle, onReviewCurrent }: {
+  listing: CustomerListing; item: ItemDraft | undefined; stale: boolean; disabled: boolean; cartBusy: boolean;
+  onToggle: (checked: boolean) => void; onReviewCurrent: () => void;
+}) {
+  const presentMetrics = metricProviders.flatMap(({ provider, shortLabel }) => listing.metrics.filter((metric) => metric.provider === provider).map((metric) => ({ metric, shortLabel })));
+  return <article className={`catalogRow${item ? " catalogRowSelected" : ""}`}>
+    <div className="catalogRowMain">
+      <div className="catalogRowSelectPrice">
+        <label className="catalogSelect"><input type="checkbox" checked={Boolean(item)} disabled={disabled} onChange={(event) => onToggle(event.currentTarget.checked)} aria-label={`${item ? "Remove" : "Add"} ${listing.title} ${item ? "from" : "to"} order`} /><span>{item ? "In your order" : "Add to order"}</span></label>
+        <div className="catalogPrice"><strong>{dollars(listing.retailPriceCents)}</strong><span>per placement</span></div>
+      </div>
+      <div className="catalogRowWebsite"><h2>{listing.title}</h2>{listing.websiteUrl
+        ? <a className="catalogSite" href={listing.websiteUrl} target="_blank" rel="noopener noreferrer">{new URL(listing.websiteUrl).hostname}<span aria-hidden="true">↗</span></a>
+        : <span className="catalogHiddenSite">Website address hidden · revealed after a qualifying wallet recharge</span>}</div>
+      <div className="catalogRowPlacement"><span>Placement</span><strong>{linkTypeLabel[listing.linkType]} · {validityLabel[listing.linkValidity]}</strong><small>About {listing.turnaroundDays} days</small></div>
+      <div className="catalogRowLocale"><span>Primary language</span><strong>{listing.primaryLanguage}</strong><span>Traffic</span><strong>{countryName(listing.countryCode)}</strong><ul className="catalogRowCategories" aria-label="Website categories">{listing.categories.slice(0, 2).map((category) => <li key={category}>{category}</li>)}{listing.categories.length > 2 && <li>+{listing.categories.length - 2} more</li>}</ul></div>
+      <div className="catalogRowMetrics"><span>Approved metrics</span>{presentMetrics.length ? <div>{presentMetrics.slice(0, 3).map(({ metric, shortLabel }) => <span className="catalogRowMetric" key={`${metric.provider}-${metric.metricScope}-${metric.observedOn}`}><strong>{shortLabel}</strong> {metric.value === null ? "—" : formatMetric(metric.value)}</span>)}</div> : <small>Not available</small>}</div>
+      <CatalogRowDetails listing={listing} />
+    </div>
+    {stale && <div className="catalogCartChanged" role="status"><span>This listing’s price or terms changed since it was added.</span><button type="button" disabled={cartBusy} onClick={onReviewCurrent}>Review and accept current terms</button></div>}
+  </article>;
+}
 
 export function CatalogBrowser({ organizationId, listings, filterProps, pageProps, viewIntent }: {
   organizationId: string; listings: CustomerListing[]; filterProps: CatalogFilterProps; pageProps: CatalogPageProps; viewIntent: CatalogViewIntent;
@@ -882,11 +1003,17 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
       {!cartLoaded && <p className="catalogCartLoadError" role={cartError ? "alert" : "status"}>
         {cartError ? <>The shared cart could not be loaded. <button type="button" onClick={() => window.location.reload()}>Reload marketplace</button></> : "Loading shared organization cart…"}
       </p>}
+      <div className={styles.marketplaceRowsScope}>
       <CatalogFilters organizationId={organizationId} {...filterProps} />
+      <CatalogBrowseControls state={{ organizationId, ...pageProps }} onNavigate={(next) => router.push(customerCatalogHref(next), { scroll: false })} />
       <CatalogPagination organizationId={organizationId} {...pageProps} />
-      <div className="catalogGrid">
+      <div className={pageProps.layout === "rows" ? "catalogRows" : "catalogGrid"}>
         {listings.map((listing) => {
-          const item = selected[listing.id]?.draft;
+          const selectedItem = selected[listing.id];
+          const item = selectedItem?.draft;
+          if (pageProps.layout === "rows") return <CatalogListingRow key={listing.id} listing={listing} item={item}
+            stale={Boolean(selectedItem && selectedItem.listingRevision !== listing.revision)} disabled={!cartLoaded || cartBusy} cartBusy={cartBusy}
+            onToggle={(checked) => toggle(listing.id, checked)} onReviewCurrent={() => acceptUpdatedListing(listing.id)} />;
           const presentMetrics = metricProviders.flatMap(({ provider, label, shortLabel }) => listing.metrics.filter((metric) => metric.provider === provider).map((metric) => ({ metric, label, shortLabel })));
           return <article className="catalogCard" key={listing.id}>
             <div className="catalogCardTop"><label className="catalogSelect"><input type="checkbox" checked={Boolean(item)} disabled={!cartLoaded || cartBusy} onChange={(event) => toggle(listing.id, event.currentTarget.checked)} aria-label={`${item ? "Remove" : "Add"} ${listing.title} ${item ? "from" : "to"} order`} /><span>{item ? "In your order" : "Add to order"}</span></label><div className="catalogPrice"><strong>{dollars(listing.retailPriceCents)}</strong><span>per placement</span></div></div>
@@ -899,6 +1026,7 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
             <ListingRequirements listing={listing} />
           </article>;
         })}
+      </div>
       </div>
       {selectedCount > 0 && <section className="catalogOrderTray" data-clear-confirmation={confirmClearCart ? "true" : "false"} aria-label="Selected placements">
         <div className="catalogCartSummary"><strong>{selectedCount} of 25 placements</strong><span>{dollars(total)} estimated</span></div>
@@ -958,26 +1086,22 @@ export function CatalogBrowser({ organizationId, listings, filterProps, pageProp
   </>;
 }
 
-export function CatalogFilters({ organizationId, search, category, country, language, doFollowOnly, categories, languages }: {
+export function CatalogFilters({ organizationId, search, category, country, language, doFollowOnly, pageSize, sort, layout, categories, languages }: {
   organizationId: string; search: string; category: string; country: string; language: string; doFollowOnly: boolean;
+  pageSize: number; sort: CustomerCatalogSort; layout: CustomerCatalogLayout;
   categories: readonly string[]; languages: readonly string[];
 }) {
   const router = useRouter();
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const params = new URLSearchParams({ organizationId });
-    params.set("view", "marketplace");
     const query = String(data.get("q") ?? "").trim();
     const selectedCategory = String(data.get("category") ?? "");
     const selectedCountry = String(data.get("country") ?? "").trim().toUpperCase();
     const selectedLanguage = String(data.get("language") ?? "");
-    if (query) params.set("q", query);
-    if (selectedCategory) params.set("category", selectedCategory);
-    if (selectedCountry) params.set("country", selectedCountry);
-    if (selectedLanguage) params.set("language", selectedLanguage);
-    if (data.get("doFollowOnly") === "on") params.set("doFollowOnly", "1");
-    router.push(`/customer/catalog?${params.toString()}`);
+    const next: CatalogNavigationState = { organizationId, search: query, category: selectedCategory, country: selectedCountry,
+      language: selectedLanguage, doFollowOnly: data.get("doFollowOnly") === "on", page: 1, pageSize, sort, layout };
+    router.push(customerCatalogHref(next));
   }
   return <form className="catalogFilters" onSubmit={apply}>
     <input type="hidden" name="organizationId" value={organizationId} />
@@ -997,28 +1121,25 @@ export function CatalogFilters({ organizationId, search, category, country, lang
     </select></label>
     <label className="catalogDoFollowFilter"><input type="checkbox" name="doFollowOnly" defaultChecked={doFollowOnly} /> DoFollow only</label>
     <button type="submit">Search</button>
-    {(search || category || country || language || doFollowOnly) && <Link href={`/customer/catalog?organizationId=${encodeURIComponent(organizationId)}&view=marketplace`}>Clear</Link>}
+    {(search || category || country || language || doFollowOnly) && <Link href={customerCatalogHref({ organizationId, search: "", category: "", country: "", language: "", doFollowOnly: false, page: 1, pageSize, sort, layout })}>Clear</Link>}
   </form>;
 }
 
-export function CatalogPagination({ organizationId, search, category, country, language, doFollowOnly, page, pageCount, total }: {
+export function CatalogPagination({ organizationId, search, category, country, language, doFollowOnly, page, pageCount, total, pageSize, sort, layout }: {
   organizationId: string; search: string; category: string; country: string; language: string; doFollowOnly: boolean;
-  page: number; pageCount: number; total: number;
+  page: number; pageCount: number; total: number; pageSize: number; sort: CustomerCatalogSort; layout: CustomerCatalogLayout;
 }) {
-  if (pageCount <= 1) return null;
-  function pageHref(nextPage: number) {
-    const params = new URLSearchParams({ organizationId, page: String(nextPage) });
-    params.set("view", "marketplace");
-    if (search) params.set("q", search);
-    if (category) params.set("category", category);
-    if (country) params.set("country", country);
-    if (language) params.set("language", language);
-    if (doFollowOnly) params.set("doFollowOnly", "1");
-    return `/customer/catalog?${params.toString()}`;
-  }
-  return <nav className="catalogPagination" aria-label="Marketplace pages">
-    {page > 1 ? <Link href={pageHref(page - 1)}>Previous</Link> : <span aria-disabled="true">Previous</span>}
-    <span>Page {page} of {pageCount} · {total.toLocaleString("en-US")} websites</span>
-    {page < pageCount ? <Link href={pageHref(page + 1)}>Next</Link> : <span aria-disabled="true">Next</span>}
-  </nav>;
+  const state: CatalogNavigationState = { organizationId, search, category, country, language, doFollowOnly, page, pageSize, sort, layout };
+  const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(page * pageSize, total);
+  return <div className="catalogPaginationWrap">
+    <p aria-live="polite">Showing <strong>{rangeStart}–{rangeEnd}</strong> of <strong>{total.toLocaleString("en-US")}</strong> placements</p>
+    {pageCount > 1 && <nav className="catalogPagination" aria-label="Marketplace pages">
+      {page > 1 ? <Link href={customerCatalogHref({ ...state, page: 1 })} aria-label="First page">First</Link> : <span aria-disabled="true">First</span>}
+      {page > 1 ? <Link href={customerCatalogHref({ ...state, page: page - 1 })} aria-label="Previous page">Previous</Link> : <span aria-disabled="true">Previous</span>}
+      <span>Page {page} of {pageCount}</span>
+      {page < pageCount ? <Link href={customerCatalogHref({ ...state, page: page + 1 })} aria-label="Next page">Next</Link> : <span aria-disabled="true">Next</span>}
+      {page < pageCount ? <Link href={customerCatalogHref({ ...state, page: pageCount })} aria-label="Last page">Last</Link> : <span aria-disabled="true">Last</span>}
+    </nav>}
+  </div>;
 }
