@@ -8,7 +8,7 @@ import { requireStaffAccess } from "@/server/auth/staff";
 import { logSafeFailure } from "@/server/observability/safe-log";
 import { LISTING_CATEGORY_NAMES, LISTING_LANGUAGES, LISTING_LINK_TYPES, LISTING_LINK_VALIDITIES } from "@/modules/catalog/taxonomy";
 import type { ListingTerms } from "@/modules/catalog/domain";
-import { createDraftListing, ListingPublishValidationError, transitionListing, updateListing } from "@/server/catalog/admin";
+import { createDraftListing, ListingPublishValidationError, setListingCustomerPriority, transitionListing, updateListing } from "@/server/catalog/admin";
 import { describeListingPublishBlockers } from "@/modules/catalog/publish-feedback";
 import type { ListingStatus } from "@/modules/catalog/domain";
 import type { ListingStatusActionState } from "./listing-status-action-state";
@@ -140,4 +140,24 @@ export async function transitionListingAction(_state: ListingStatusActionState, 
         : status === "PAUSED" ? "Listing paused."
           : "Listing is live.";
   return { result: "success", message: successMessage };
+}
+export async function setListingPinAction(_state: ListingStatusActionState, form: FormData): Promise<ListingStatusActionState> {
+  const id = value(form, "id");
+  const requestedPin = value(form, "pinned");
+  if (!/^[0-9a-f-]{36}$/i.test(id) || (requestedPin !== "true" && requestedPin !== "false")) {
+    return { result: "error", message: "That listing priority request was invalid. Refresh the catalog and try again." };
+  }
+  const pinned = requestedPin === "true";
+  try {
+    await setListingCustomerPriority(await headers(), id, pinned);
+  } catch (error) {
+    if (error instanceof Error && error.message === "Unauthorized") redirect("/staff/sign-in");
+    if (error instanceof Error && error.message === "Forbidden") return { result: "error", message: "You do not have permission to change customer listing priority." };
+    const reason = error instanceof Error && error.message === "Only a live listing can be pinned" ? "listing-not-live" : "priority-change-failed";
+    logSafeFailure("catalog_listing_priority_change_failed", error, randomUUID(), { reasonCode: reason });
+    return { result: "error", message: reason === "listing-not-live" ? "Only a live listing can be pinned." : "The listing priority could not be changed. Refresh and try again." };
+  }
+  revalidatePath("/staff/catalog");
+  revalidatePath("/customer/catalog");
+  return { result: "success", message: pinned ? "Listing will appear near the top of the customer marketplace." : "Listing will use the selected customer sort order again." };
 }

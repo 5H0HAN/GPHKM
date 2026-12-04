@@ -1,8 +1,9 @@
 import "server-only";
-import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { listing, listingUrl } from "@/db/catalog-schema";
 import { organization } from "@/db/schema";
 import { containsWebsiteAddress, validateListingTerms, type CustomerListing, type ListingMetric, type ListingTerms } from "@/modules/catalog/domain";
+import { customerCatalogLookupPageSize, customerCatalogPageSize, customerCatalogPagination, customerCatalogSort } from "@/modules/catalog/customer-query";
 import { LISTING_LANGUAGES } from "@/modules/catalog/taxonomy";
 import { isMarketplaceTrialActive } from "@/modules/wallet/marketplace-trial";
 import { requireVerifiedCustomer, withOrganizationContext } from "@/server/identity/customer-context";
@@ -10,13 +11,15 @@ import { requireVerifiedCustomer, withOrganizationContext } from "@/server/ident
 export async function listCustomerListings(
   headers: Headers,
   organizationId: string,
-  filters: { search?: string; category?: string; country?: string; language?: string; doFollowOnly?: boolean; page?: number; listingIds?: string[] } = {},
-): Promise<{ accessAllowed: boolean; listings: CustomerListing[]; pagination: { page: number; pageCount: number; total: number } }> {
+  filters: { search?: string; category?: string; country?: string; language?: string; doFollowOnly?: boolean; page?: unknown; pageSize?: unknown; sort?: unknown; listingIds?: string[] } = {},
+): Promise<{ accessAllowed: boolean; listings: CustomerListing[]; pagination: { page: number; pageCount: number; total: number; pageSize: number } }> {
   const search = filters.search?.trim().slice(0, 100) ?? "";
   const category = filters.category?.trim() ?? "";
   const country = filters.country?.trim().toUpperCase() ?? "";
   const language = filters.language?.trim() ?? "";
-  const page = Number.isSafeInteger(filters.page) && (filters.page ?? 0) > 0 ? Math.min(filters.page!, 10_000) : 1;
+  const listingIds = filters.listingIds?.slice(0, 25);
+  const requestedPageSize = listingIds ? customerCatalogLookupPageSize(listingIds.length) : customerCatalogPageSize(filters.pageSize);
+  const sort = customerCatalogSort(filters.sort);
   const actor = await requireVerifiedCustomer(headers);
   return withOrganizationContext(headers, organizationId, async (tx) => {
     await tx.execute(sql`select set_config('app.metric_customer_display_l05_verified', ${process.env.GPHKM_METRIC_CUSTOMER_DISPLAY_L05_VERIFIED === "true" ? "true" : "false"}, true)`);
@@ -27,10 +30,10 @@ export async function listCustomerListings(
     const trialActive = isMarketplaceTrialActive(org.createdAt, now);
     const { rows: accessRows } = await tx.execute(sql`select public.gphkm_customer_has_marketplace_access(${organizationId}) as active`);
     const hasPaidAccess = (accessRows[0] as { active: boolean } | undefined)?.active === true;
-    if (!trialActive && !hasPaidAccess) return { accessAllowed: false, listings: [], pagination: { page: 1, pageCount: 1, total: 0 } };
+    if (!trialActive && !hasPaidAccess) return { accessAllowed: false, listings: [], pagination: { page: 1, pageCount: 1, total: 0, pageSize: requestedPageSize } };
 
     const conditions = [eq(listing.status, "LIVE")];
-    if (filters.listingIds) conditions.push(inArray(listing.id, filters.listingIds));
+    if (listingIds) conditions.push(inArray(listing.id, listingIds));
     if (category) conditions.push(sql`${category} = ANY(${listing.categories})`);
     if (country) conditions.push(/^[A-Z]{2}$/.test(country) ? eq(listing.countryCode, country) : sql`false`);
     if (language) conditions.push((LISTING_LANGUAGES as readonly string[]).includes(language) ? eq(listing.primaryLanguage, language) : sql`false`);
@@ -38,8 +41,21 @@ export async function listCustomerListings(
     if (search) conditions.push(or(ilike(listing.title, `%${search}%`), ilike(listing.description, `%${search}%`))!);
     const [countRow] = await tx.select({ total: sql<string>`count(*)::text` }).from(listing).where(and(...conditions));
     const total = Number(countRow?.total ?? 0);
-    const pageCount = Math.max(1, Math.ceil(total / 100));
-    const currentPage = Math.min(page, pageCount);
+    const pagination = listingIds
+      ? { page: 1, pageCount: 1, total, pageSize: requestedPageSize, offset: 0 }
+      : customerCatalogPagination(filters.page, total, requestedPageSize);
+    const sortOrder = {
+      "price-asc": asc(listing.retailPriceCents),
+      "price-desc": desc(listing.retailPriceCents),
+      "title-asc": asc(listing.title),
+      "title-desc": desc(listing.title),
+      "language-asc": asc(listing.primaryLanguage),
+      "language-desc": desc(listing.primaryLanguage),
+      "link-type-asc": asc(listing.linkType),
+      "link-type-desc": desc(listing.linkType),
+      "turnaround-asc": asc(listing.turnaroundDays),
+      "turnaround-desc": desc(listing.turnaroundDays),
+    }[sort];
     const rows = await tx.select({
       id: listing.id, title: listing.title, description: listing.description, countryCode: listing.countryCode,
       primaryLanguage: listing.primaryLanguage, categories: listing.categories, retailPriceCents: listing.retailPriceCents,
@@ -52,7 +68,8 @@ export async function listCustomerListings(
       buyerRequirements: listing.buyerRequirements, revision: listing.revision, websiteUrl: listingUrl.websiteUrl,
     }).from(listing).leftJoin(listingUrl, and(eq(listingUrl.listingId, listing.id),
       sql`public.gphkm_customer_can_read_listing_url(${listing.id}, ${organizationId}, ${actor.userId})`))
-      .where(and(...conditions)).orderBy(asc(listing.retailPriceCents), asc(listing.id)).limit(100).offset((currentPage - 1) * 100);
+      .where(and(...conditions)).orderBy(desc(listing.customerPriorityPinned), sortOrder, asc(listing.id))
+      .limit(pagination.pageSize).offset(listingIds ? 0 : pagination.offset);
     const ids = rows.map((row) => row.id);
     const metricIds = sql`array[${sql.join(ids.map((id) => sql`${id}`), sql`, `)}]::text[]`;
     const metricResult = ids.length ? await tx.execute(sql`select * from public.gphkm_latest_customer_listing_metrics(
@@ -102,6 +119,6 @@ export async function listCustomerListings(
         })),
       });
     }
-    return { accessAllowed: true, listings: projected, pagination: { page: currentPage, pageCount, total } };
+    return { accessAllowed: true, listings: projected, pagination: { page: listingIds ? 1 : pagination.page, pageCount: listingIds ? 1 : pagination.pageCount, total, pageSize: pagination.pageSize } };
   });
 }

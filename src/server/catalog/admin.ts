@@ -117,6 +117,26 @@ export async function transitionListing(headers: Headers, id: string, next: List
   });
 }
 
+export async function setListingCustomerPriority(headers: Headers, id: string, pinned: boolean) {
+  if (!/^[0-9a-f-]{36}$/i.test(id) || typeof pinned !== "boolean") throw new Error("Listing priority request is invalid");
+  return staffTransaction(headers, "catalog.manage", async (tx, userId) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('gphkm:catalog-listing:' || ${id}, 0))`);
+    const [row] = await tx.select({ id: listing.id, status: listing.status, pinned: listing.customerPriorityPinned })
+      .from(listing).where(eq(listing.id, id)).for("update").limit(1);
+    if (!row) throw new Error("Listing unavailable");
+    if (pinned && row.status !== "LIVE") throw new Error("Only a live listing can be pinned");
+    if (row.pinned === pinned) return { id, pinned, unchanged: true };
+    await tx.update(listing).set({ customerPriorityPinned: pinned }).where(eq(listing.id, id));
+    await appendAuditEvent(tx, {
+      actorUserId: userId,
+      action: pinned ? "CATALOG_LISTING_PINNED" : "CATALOG_LISTING_UNPINNED",
+      targetType: "marketplace_listing",
+      targetId: id,
+    });
+    return { id, pinned, unchanged: false };
+  });
+}
+
 export async function getStaffListingForEdit(headers: Headers, id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Listing unavailable");
   return staffTransaction(headers, "catalog.manage", async (tx) => {
@@ -275,7 +295,7 @@ export async function listStaffListings(headers: Headers, requestedPage: unknown
     const pagination = staffCatalogPagination(requestedPage, count?.total ?? 0);
     const rows = await tx.select({
       id: listing.id, title: listing.title, retailPriceCents: listing.retailPriceCents, status: listing.status, revision: listing.revision,
-      categories: listing.categories, updatedAt: listing.updatedAt,
+      categories: listing.categories, updatedAt: listing.updatedAt, customerPriorityPinned: listing.customerPriorityPinned,
       websiteUrl: listingUrl.websiteUrl, commercialSource: listingSourcing.commercialSource,
       supplierId: listingSourcing.supplierId, supplierName: supplier.name, urlVisibleWithoutRecharge: listingSourcing.urlVisibleWithoutRecharge,
     }).from(listing).leftJoin(listingUrl, eq(listingUrl.listingId, listing.id))

@@ -4,12 +4,13 @@ import { loadCustomerWorkspace, selectedOrganizationId } from "../workspace";
 import { listCustomerListings } from "@/server/catalog/customer";
 import { LISTING_CATEGORY_NAMES, LISTING_LANGUAGES } from "@/modules/catalog/taxonomy";
 import { firstQueryValue } from "@/modules/query-params";
+import { customerCatalogLayout, customerCatalogPageSize, customerCatalogSort } from "@/modules/catalog/customer-query";
 import { CatalogBrowser } from "../catalog-browser";
 import styles from "../customer.module.css";
 
 export const dynamic = "force-dynamic";
 
-export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ organizationId?: string | string[]; q?: string | string[]; category?: string | string[]; country?: string | string[]; language?: string | string[]; doFollowOnly?: string | string[]; page?: string | string[]; view?: string | string[] }> }) {
+export default async function CatalogPage({ searchParams }: { searchParams: Promise<{ organizationId?: string | string[]; q?: string | string[]; category?: string | string[]; country?: string | string[]; language?: string | string[]; doFollowOnly?: string | string[]; page?: string | string[]; pageSize?: string | string[]; sort?: string | string[]; layout?: string | string[]; view?: string | string[] }> }) {
   const workspace = await loadCustomerWorkspace();
   if (!workspace.authenticated) return null;
   const params = await searchParams;
@@ -22,9 +23,12 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
   const country = firstQueryValue(params.country)?.slice(0, 3);
   const language = firstQueryValue(params.language)?.slice(0, 40);
   const doFollowOnly = firstQueryValue(params.doFollowOnly) === "1";
-  const requestedPage = Number(firstQueryValue(params.page));
+  const pageSize = customerCatalogPageSize(firstQueryValue(params.pageSize));
+  const sort = customerCatalogSort(firstQueryValue(params.sort));
+  const layout = customerCatalogLayout(firstQueryValue(params.layout));
+  const requestedPage = firstQueryValue(params.page);
   const filters = { search: search?.slice(0, 100), category, country, language, doFollowOnly,
-    page: Number.isSafeInteger(requestedPage) && requestedPage > 0 ? Math.min(requestedPage, 10_000) : 1 };
+    page: requestedPage, pageSize, sort };
   let result: Awaited<ReturnType<typeof listCustomerListings>>;
   try { result = await listCustomerListings(await headers(), organizationId, filters); }
   catch { return <div className={styles.error}>Marketplace access could not be checked. Refresh or contact support if this continues.</div>; }
@@ -67,8 +71,8 @@ export default async function CatalogPage({ searchParams }: { searchParams: Prom
             <p className={styles.panelText}>{filters.search || filters.category || filters.country || filters.language || filters.doFollowOnly ? "Clear a filter or try another search." : "Reviewed website offers will appear here when staff publishes them."}</p>
           </section>
           <CatalogBrowser key={organizationId} organizationId={organizationId} listings={result.listings} viewIntent={requestedView}
-            filterProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, categories: LISTING_CATEGORY_NAMES, languages: LISTING_LANGUAGES }}
-            pageProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, page: result.pagination.page, pageCount: result.pagination.pageCount, total: result.pagination.total }} />
+            filterProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, pageSize, sort, layout, categories: LISTING_CATEGORY_NAMES, languages: LISTING_LANGUAGES }}
+            pageProps={{ search: filters.search ?? "", category: filters.category ?? "", country: filters.country ?? "", language: filters.language ?? "", doFollowOnly: filters.doFollowOnly, pageSize: result.pagination.pageSize, sort, layout, page: result.pagination.page, pageCount: result.pagination.pageCount, total: result.pagination.total }} />
         </>
       )}
     </>
