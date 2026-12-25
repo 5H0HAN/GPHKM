@@ -30,7 +30,7 @@ export function getStripeRuntime(env: Record<string, string | undefined> = proce
   }
   return {
     client: new Stripe(key, {
-      apiVersion: "2026-10-28.endive",
+      apiVersion: "2026-11-18.endive",
       timeout: 15_000,
       maxNetworkRetries: 1,
     }),
